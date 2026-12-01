@@ -192,4 +192,4 @@ SINMAI_ALPHA_MODE 与 Alpha 之间必须使用 Tab 制表符。手动添加时�
 
 直读支持 MajdataAlpha v0.6.2 的音符渐变。比如 `<COLORV*(FF0000,00BBFF,8:1,linear)>` 从指令位置开始变色，`<COLOR*(FF0000,00BBFF,8:1,linear)>` 从各音符出现时开始。可用 `<ALPHAV*tapline=0.5>` 单独调整辅助线。每条独立音符流使用自己的演出设置。
 
-从源码构建时，将[配套的 MuConvert-Alpha 源码](https://github.com/SaltNya/MuConvert-Alpha/tree/5f61da068684c3e8c4a2198c4cabbdca05d08221)放在本仓库旁，或给 `build.ps1` 传入 `-SimaiSource` 指定其源码目录。游戏包只带兼容 Mono 的 Simai 语法库及运行依赖。
+从源码构建时，将[配套的 MuConvert-Alpha 源码](https://github.com/SaltNya/MuConvert-Alpha/tree/3b218393385444ce80baf0e1ee02f7cb2d558280)放在本仓库旁，或给 `build.ps1` 传入 `-SimaiSource` 指定其源码目录。游戏包只带兼容 Mono 的 Simai 语法库及运行依赖。

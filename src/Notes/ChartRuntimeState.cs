@@ -13,6 +13,8 @@ public partial class CustomNoteTypes
         public ChartRuntimeState() { }
         public bool Enabled;
         public bool Classified;
+        // Available only while finalizing a direct Simai chart. MA2 supplies CN records instead.
+        public List<(int From, int To)> DirectSlideConnections;
         public readonly HashSet<int> PreciseVisualNotes = new();
         public readonly Dictionary<NoteData, float> NoteSpeedMultipliers = new Dictionary<NoteData, float>();
         public readonly Dictionary<int, float> NoteSpeedByIndex = new Dictionary<int, float>();

@@ -44,6 +44,7 @@ public partial class CustomNoteTypes
                 header._bpmInfo.maxBPM = chart.Tempos.Max(t => t.Bpm);
                 if (loadType != LoadType.LOAD_HEADER)
                 {
+                    state.DirectSlideConnections = chart.SlideConnections;
                     var mirror = Singleton<GamePlayManager>.Instance.GetGameScore(____playerID).UserOption.MirrorMode;
                     LoadObjects(__instance, chart, mirror);
                     DirectEffects.Build(__instance, chart, fileName, ____playerID);
@@ -57,7 +58,11 @@ public partial class CustomNoteTypes
                 MelonLogger.Error("[Direct Simai] " + fileName + ": " + error.GetBaseException().Message);
                 __result = false;
             }
-            finally { RuntimeCharts.Exit(previous); }
+            finally
+            {
+                state.DirectSlideConnections = null;
+                RuntimeCharts.Exit(previous);
+            }
             return false;
         }
 
