@@ -62,7 +62,6 @@ public partial class CustomNoteTypes
 
         if (TryRingPresentation(__instance, false, out var presentation))
             __result = RingNativeY(__instance, presentation.Radius);
-        BounceNoteVisualPostfix(__instance, ref __result);
     }
 
     // UpdateCtrl pools notes before Initialize, so this uses load-time data.
@@ -70,7 +69,10 @@ public partial class CustomNoteTypes
     // or reversing decorations must not be truncated to the old 10-second cap.
     private static float SvScaleActivationLead(float lead, float leadDiv, NoteData note)
     {
-        lead = BounceHoldActivationLead(lead, note);
+        float nativeMsec = lead / leadDiv;
+        lead = BounceActivationLead(lead, note);
+        var curve = PrepareBirthSpeed(note, nativeMsec);
+        if (curve != null) return Math.Max(lead, (float)(note.time.msec - curve.Birth));
         if (SpeedMultByNoteIndex.Count == 0 || note == null) return lead;
         if (note.type.isAllSlide())
         {

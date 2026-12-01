@@ -54,6 +54,14 @@ public partial class CustomNoteTypes
                 var live = new VisualValue();
                 if (timeline != null && timeline.Streams.TryGetValue(payload.Stream, out var changes))
                     live = VisualState.Resolve(changes, NotesManager.GetCurrentMsec(), payload.Note);
+                if (timeline != null && timeline.Animation.TryGetValue(payload.Stream, out var animation))
+                {
+                    var option = MAI2.Util.Singleton<GamePlayManager>.Instance.GetGameScore(monitor).UserOption;
+                    float duration = (float)GameManager.GetTouchSpeedForBeat((int)option.GetTouchSpeed) * 4;
+                    double birth = animation.HasBirthVisuals ? AnimationBirth(note, payload, duration) : note.time.msec;
+                    animation.Apply(payload.Note, payload.Note.Family, NotesManager.GetCurrentMsec() - payload.ClockOffset,
+                        birth - payload.ClockOffset, live);
+                }
                 // A reserve ring represents its queued note, not the currently hit Touch.
                 // Only alpha follows here; native/mine artwork and geometry stay intact.
                 ApplyVisualPart(new VisualPart { Native = state.Renderers[i], Hint = true },

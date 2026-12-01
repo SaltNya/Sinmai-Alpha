@@ -34,15 +34,18 @@ public partial class CustomNoteTypes
     private static void ResetRingCommands()
     {
         PendingRingSegments.Clear(); RingChanges.Clear(); RingValuesByNoteIndex.Clear();
-        SpawnRadiusByNoteIndex.Clear();
     }
     private static void BuildRingCommands(NotesReader reader)
     {
-        RingChanges.Clear(); RingValuesByNoteIndex.Clear(); SpawnRadiusByNoteIndex.Clear();
+        RingChanges.Clear(); RingValuesByNoteIndex.Clear();
+        var zero = new NotesTime(0, 0, reader);
+        var precise = DirectSimaiSource.IsSlot(reader.GetHeader()._notesName);
         foreach (var command in PendingRingSegments)
         {
             var time = new NotesTime(); time.init(command.Bar, command.Grid, reader);
-            if (RingState.TryParse(command.Kind, command.Text, time.msec, out var changes, allowStreams: true))
+            var text = command.Text;
+            var onset = PreciseTiming.Decode(ref text, time.msec, zero.msec);
+            if (RingState.TryParse(command.Kind, text, onset, out var changes, allowStreams: true))
                 RingChanges.AddRange(changes);
             else MelonLogger.Warning("[Ring Visual] Invalid " + command.Kind + ": " + command.Text);
         }
@@ -54,9 +57,9 @@ public partial class CustomNoteTypes
             var classification = SpeedClass(note);
             if (!RingState.IsType(classification.Family)) continue;
             var stream = StreamTypeByNoteIndex.TryGetValue(note.indexNote, out var scope) ? scope : "";
-            var value = RingState.Resolve(RingChanges, note.time.msec, classification, stream);
+            var onset = precise && classification.ExactHeadMsec.HasValue ? classification.ExactHeadMsec.Value + zero.msec : note.time.msec;
+            var value = RingState.Resolve(RingChanges, onset, classification, stream);
             RingValuesByNoteIndex[note.indexNote] = value;
-            SpawnRadiusByNoteIndex[note.indexNote] = value.Spawn;
         }
         if (PendingRingSegments.Count != 0)
             MelonLogger.Msg($"[Ring Visual] SPAWN/SPAWNMODE/DESTROY: {RingChanges.Count} changes, {RingValuesByNoteIndex.Count} notes");
@@ -76,7 +79,9 @@ public partial class CustomNoteTypes
         if (!known)
         {
             crossing = float.NaN;
-            if (NoteScrollTableByNoteIndex.TryGetValue(owner.GetNoteIndex(), out var table))
+            var curve = SpeedCurve(owner.GetNoteIndex());
+            if (curve != null) crossing = curve.FirstCrossing(target, speed, Math.Abs(settings.Destroy - settings.Spawn));
+            else if (NoteScrollTableByNoteIndex.TryGetValue(owner.GetNoteIndex(), out var table))
                 crossing = ScrollVisualTiming.FirstCrossing(table, target, speed, settings.Spawn, settings.Destroy);
             if (tail) { lease.TailKnown = true; lease.TailTime = crossing; }
             else { lease.HeadKnown = true; lease.HeadTime = crossing; }

@@ -62,7 +62,7 @@ public partial class CustomNoteTypes
         }
         if (!SubtitleDisplays.TryGetValue(monitor, out var display) || display == null)
             SubtitleDisplays[monitor] = display = monitor.gameObject.AddComponent<ReferenceSubtitleDisplay>();
-        display.Bind(monitor, main, events);
+        display.Bind(monitor, main, events, MediaTimelines.TryGetValue(reader,out var media) ? media.Root : null);
     }
     private static void ReleaseSubtitlePresentation()
     {
@@ -71,8 +71,7 @@ public partial class CustomNoteTypes
     }
 }
 
-// Use the game's existing TMP font atlas and fallback chain. No bundled font
-// data, OS font scan or per-event font import is needed during gameplay.
+// Labels share the game font or a cached font supplied by the chart.
 public sealed class ReferenceSubtitleDisplay : MonoBehaviour
 {
     private sealed class Label
@@ -85,6 +84,25 @@ public sealed class ReferenceSubtitleDisplay : MonoBehaviour
     private List<SubtitleChange> events;
     private SubtitleCommands.Timeline timeline;
     private RectTransform root;
+    private readonly Dictionary<string,(Font Source, TMPro.TMP_FontAsset Asset)> fileFonts = new(StringComparer.OrdinalIgnoreCase);
+    private TMPro.TMP_FontAsset ChartFont(string name, string directory)
+    {
+        if (directory == null || string.IsNullOrEmpty(name) || !Path.HasExtension(name)) return font;
+        if (fileFonts.TryGetValue(name, out var cached)) return cached.Asset;
+        var path = Path.Combine(directory, name);
+        if (!File.Exists(path))
+        {
+            var relative = name.Replace('\\', '/');
+            if (relative.StartsWith("Fonts/", StringComparison.OrdinalIgnoreCase)) relative = relative.Substring(6);
+            path = Path.Combine(SinmaiAlpha.Hosting.AssetFiles.Root, "Fonts", relative);
+        }
+        if (!File.Exists(path)) return font;
+        var source = new Font(path);
+        var asset = TMPro.TMP_FontAsset.CreateFontAsset(source);
+        if (asset == null) { Object.Destroy(source); return font; }
+        fileFonts.Add(name,(source,asset));
+        return asset;
+    }
     private readonly Dictionary<SubtitleChange, Label> labels = new();
     private readonly List<Label> previous = new();
     private TMPro.TMP_FontAsset font;
@@ -102,7 +120,7 @@ public sealed class ReferenceSubtitleDisplay : MonoBehaviour
             if (item != null && item.name.IndexOf("SEGA", StringComparison.OrdinalIgnoreCase) >= 0) return item;
         return TMPro.TMP_Settings.defaultFontAsset;
     }
-    internal void Bind(GameMonitor monitor, CanvasGroup group, List<SubtitleChange> changes)
+    internal void Bind(GameMonitor monitor, CanvasGroup group, List<SubtitleChange> changes, string directory)
     {
         owner = monitor; main = group; enabled = true;
         if (ReferenceEquals(events, changes)) return;
@@ -119,10 +137,10 @@ public sealed class ReferenceSubtitleDisplay : MonoBehaviour
             var labelObject = new GameObject("Chart text " + ev.Index, typeof(RectTransform));
             labelObject.layer = obj.layer; labelObject.transform.SetParent(root, false);
             var text = labelObject.AddComponent<TMPro.TextMeshProUGUI>();
-            text.font = font; text.text = ev.Text; text.fontSize = ev.Size > 0 ? ev.Size : 32;
+            text.font = ChartFont(ev.Font, directory); text.text = ev.Text; text.fontSize = ev.Size > 0 ? ev.Size : 32;
             text.fontStyle = string.IsNullOrEmpty(ev.Font) || ev.Font.Equals("Default", StringComparison.OrdinalIgnoreCase)
                 ? TMPro.FontStyles.Bold : TMPro.FontStyles.Normal;
-            text.alignment = TMPro.TextAlignmentOptions.TopLeft; text.enableWordWrapping = true;
+            text.alignment = ev.Center ? TMPro.TextAlignmentOptions.Center : TMPro.TextAlignmentOptions.TopLeft; text.enableWordWrapping = true;
             text.richText = false; text.raycastTarget = false;
             PlaceLabel(text.rectTransform, ev);
             // Generate glyph meshes at chart binding, not the event's first frame.
@@ -150,7 +168,7 @@ public sealed class ReferenceSubtitleDisplay : MonoBehaviour
             var typewriter = ev.Style.Equals("Typewriter", StringComparison.OrdinalIgnoreCase);
             var value = typewriter ? SubtitleCommands.TypewriterText(ev.Text, elapsed, Mathf.Max(0, ev.Transition)) : ev.Text;
             if (label.Text.text != value) label.Text.text = value;
-            label.Text.color = new Color(1, 1, 1, !typewriter && ev.Transition > 0 ? Mathf.Clamp01(elapsed / ev.Transition) : 1);
+            label.Text.color = new Color((ev.Rgb >> 16)/255f, ((ev.Rgb >> 8)&255)/255f, (ev.Rgb&255)/255f, !typewriter && ev.Transition > 0 ? Mathf.Clamp01(elapsed / ev.Transition) : 1);
             PlaceLabel(label.Text.rectTransform, ev);
             label.Text.enabled = true; previous.Add(label);
         }
@@ -158,18 +176,30 @@ public sealed class ReferenceSubtitleDisplay : MonoBehaviour
     private void PlaceLabel(RectTransform rect, SubtitleChange ev)
     {
         // Majdata's TEXT coordinates originate at the play area's top-left.
-        // Retain its inset and remaining-area wrapping bounds when resized.
         rect.anchorMin = rect.anchorMax = new Vector2(ev.X, 1f - ev.Y);
         rect.pivot = new Vector2(0, 1);
-        rect.anchoredPosition = new Vector2(20, -20);
-        rect.sizeDelta = new Vector2(Mathf.Max(50, root.rect.width * (1f - ev.X) - 40),
-            Mathf.Max(100, root.rect.height * (1f - ev.Y) - 40));
+        rect.anchoredPosition = Vector2.zero;
+        if (ev.Center)
+        {
+            rect.sizeDelta = root.rect.size;
+            return;
+        }
+        rect.sizeDelta = new Vector2(Mathf.Max(ev.Size * 2, root.rect.width * (1f - ev.X)),
+            Mathf.Max(ev.Size * 2, root.rect.height * (1f - ev.Y)));
     }
     private void ClearLabels()
     {
         Stop(); enabled = true; labels.Clear();
         if (root != null) { root.gameObject.SetActive(false); Object.Destroy(root.gameObject); }
         root = null;
+        foreach (var entry in fileFonts.Values)
+        {
+            Object.Destroy(entry.Asset.material);
+            foreach (var atlas in entry.Asset.atlasTextures) if (atlas != null) Object.Destroy(atlas);
+            Object.Destroy(entry.Asset);
+            Object.Destroy(entry.Source);
+        }
+        fileFonts.Clear();
     }
     private void OnDestroy() { ClearLabels(); events = null; timeline = null; }
 }

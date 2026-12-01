@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <AssemblyName>SinmaiAlpha.Simai</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NuGetAudit>false</NuGetAudit>
+    <SimaiSource Condition="'$(SimaiSource)' == ''">$(MSBuildThisFileDirectory)../../MuConvert-Alpha</SimaiSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(SimaiSource)/generated/*.cs;$(SimaiSource)/parser/IParser.cs;$(SimaiSource)/parser/mai/*.cs" Exclude="$(SimaiSource)/parser/mai/MA2Parser.cs" />
+    <Compile Include="$(SimaiSource)/chart/*.cs;$(SimaiSource)/chart/mai/*.cs" />
+    <Compile Include="$(SimaiSource)/collection/Maidata.cs;$(SimaiSource)/visual/*.cs;$(SimaiSource)/reference/Alpha053/*.cs" />
+    <Compile Include="$(SimaiSource)/utils/Utils.cs;$(SimaiSource)/utils/Enum.cs;$(SimaiSource)/utils/Error.cs;$(SimaiSource)/utils/StatisticsUtils.cs;$(SimaiSource)/i18n/Locale.Designer.cs" />
+    <EmbeddedResource Include="$(SimaiSource)/i18n/Locale.resx" LogicalName="MuConvert.i18n.Locale.resources" />
+    <Reference Include="System.Numerics" />
+    <PackageReference Include="Antlr4.Runtime.Standard" Version="4.13.1" />
+    <PackageReference Include="Rationals" Version="2.3.0" />
+    <PackageReference Include="PolySharp" Version="1.16.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

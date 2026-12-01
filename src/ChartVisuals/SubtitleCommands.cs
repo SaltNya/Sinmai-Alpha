@@ -12,11 +12,13 @@ namespace SinmaiAlpha.ChartVisuals
         public double Time;
         public string Text = "", Font = "", Style = "Fade";
         public float Duration = -1, X, Y, Size, Transition;
-        public int Index;
+        public int Index, Rgb = 0xFFFFFF;
+        public bool Center;
         public string Encode() => string.Join("|", "TX1", Convert.ToBase64String(Encoding.UTF8.GetBytes(Text)),
             Duration.ToString("R", CultureInfo.InvariantCulture), X.ToString("R", CultureInfo.InvariantCulture),
             Y.ToString("R", CultureInfo.InvariantCulture), Size.ToString("R", CultureInfo.InvariantCulture),
-            Font, Index.ToString(CultureInfo.InvariantCulture), Style, Transition.ToString("R", CultureInfo.InvariantCulture));
+            Font, Index.ToString(CultureInfo.InvariantCulture), Style, Transition.ToString("R", CultureInfo.InvariantCulture)) +
+            (Rgb == 0xFFFFFF && !Center ? "" : "|" + Rgb.ToString("X6") + "|" + (Center ? "Center" : "TopLeft"));
     }
 
     // Matches the reference subtitle parser and its indexed OnGUI timeline.
@@ -46,6 +48,10 @@ namespace SinmaiAlpha.ChartVisuals
         }
         public static bool NormalizeFont(string value, out string normalized)
         {
+            var file = (value ?? "").Trim().Trim('"').Replace('\\','/');
+            if ((file.EndsWith(".ttf",StringComparison.OrdinalIgnoreCase) || file.EndsWith(".otf",StringComparison.OrdinalIgnoreCase) || file.EndsWith(".ttc",StringComparison.OrdinalIgnoreCase)) &&
+                !file.Contains(":") && !file.Contains("|") && !file.StartsWith("/") && !file.Split('/').Any(segment=>segment=="" || segment==".." || segment=="."))
+            { normalized=file; return true; }
             var compact = (value ?? "").Trim().Replace(" ", "").Replace("-", "").ToUpperInvariant();
             switch (compact)
             {
@@ -82,12 +88,18 @@ namespace SinmaiAlpha.ChartVisuals
             var key = text.Substring(0, equal).Trim().ToLowerInvariant(); var word = text.Substring(equal + 1).Trim();
             switch (key)
             {
-                case "x": return Number(word, 0, 1, out value.X);
-                case "y": return Number(word, 0, 1, out value.Y);
+                case "x": return VisualValue.Number(word, out value.X);
+                case "y": return VisualValue.Number(word, out value.Y);
                 case "size": return Number(word, 8, 200, out value.Size);
                 case "font": return NormalizeFont(word, out value.Font);
                 case "index": return int.TryParse(word, NumberStyles.Integer, CultureInfo.InvariantCulture, out value.Index) && value.Index >= 0;
                 case "style": return NormalizeStyle(word, out value.Style);
+                case "color":
+                    var rgb = word.TrimStart('#');
+                    return rgb.Length == 6 && int.TryParse(rgb, NumberStyles.HexNumber,CultureInfo.InvariantCulture,out value.Rgb);
+                case "origin":
+                    value.Center = word.Equals("Center",StringComparison.OrdinalIgnoreCase);
+                    return value.Center || word.Equals("TopLeft",StringComparison.OrdinalIgnoreCase);
                 case "transition": return Seconds(word, bpm, out value.Transition);
                 default: return false;
             }
@@ -103,13 +115,15 @@ namespace SinmaiAlpha.ChartVisuals
             if (p.Count > 1 && p.Skip(1).All(word => !word.Contains("=")))
             {
                 if (p[1].Length != 0 && !Seconds(p[1], bpm, out result.Duration)) return false;
-                if (p.Count > 2 && p[2].Length != 0 && !Number(p[2], 0, 1, out result.X)) return false;
-                if (p.Count > 3 && p[3].Length != 0 && !Number(p[3], 0, 1, out result.Y)) return false;
+                if (p.Count > 2 && p[2].Length != 0 && !VisualValue.Number(p[2], out result.X)) return false;
+                if (p.Count > 3 && p[3].Length != 0 && !VisualValue.Number(p[3], out result.Y)) return false;
                 if (p.Count > 4 && p[4].Length != 0 && !Number(p[4], 8, 200, out result.Size)) return false;
                 if (p.Count > 5 && p[5].Length != 0 && !NormalizeFont(p[5], out result.Font)) return false;
                 if (p.Count > 6 && p[6].Length != 0 && (!int.TryParse(p[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out result.Index) || result.Index < 0)) return false;
                 if (p.Count > 7 && p[7].Length != 0 && !NormalizeStyle(p[7], out result.Style)) return false;
                 if (p.Count > 8 && p[8].Length != 0 && !Seconds(p[8], bpm, out result.Transition)) return false;
+                if (p.Count > 11 || p.Count > 9 && p[9].Length != 0 && !Option("color="+p[9],bpm,result) ||
+                    p.Count > 10 && p[10].Length != 0 && !Option("origin="+p[10],bpm,result)) return false;
             }
             else for (var i = 1; i < p.Count; i++)
             {
@@ -122,12 +136,13 @@ namespace SinmaiAlpha.ChartVisuals
         public static bool Decode(string text, double time, out SubtitleChange value)
         {
             value = null; if (text == null) return false;
-            var p = text.Split('|'); if (p.Length != 10 || p[0] != "TX1") return false;
+            var p = text.Split('|'); if ((p.Length != 10 && p.Length != 12) || p[0] != "TX1") return false;
             var result = new SubtitleChange { Time = time };
             if (!VisualValue.Number(p[2], out result.Duration) || result.Duration < -1 ||
-                !Number(p[3], 0, 1, out result.X) || !Number(p[4], 0, 1, out result.Y) || !VisualValue.Number(p[5], out result.Size) ||
+                !VisualValue.Number(p[3], out result.X) || !VisualValue.Number(p[4], out result.Y) || !VisualValue.Number(p[5], out result.Size) ||
                 !int.TryParse(p[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out result.Index) || result.Index < 0 ||
                 !NormalizeStyle(p[8], out result.Style) || !VisualValue.Number(p[9], out result.Transition) || result.Transition < 0) return false;
+            if (p.Length == 12 && (!Option("color="+p[10],60,result) || !Option("origin="+p[11],60,result))) return false;
             if (result.Size != 0) result.Size = Clamp(result.Size, 8, 200);
             if (p[6].Length != 0 && !NormalizeFont(p[6], out result.Font)) return false;
             try { result.Text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(p[1])); }

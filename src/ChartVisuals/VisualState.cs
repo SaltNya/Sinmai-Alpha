@@ -11,7 +11,8 @@ namespace SinmaiAlpha.ChartVisuals
     public sealed class VisualValue
     {
         public int? Color;
-        public float? X, Y, Alpha;
+        public float? X, Y, Alpha, Angle;
+        public float TintWeight = 1;
         public static bool Number(string text, out float value) => float.TryParse(text,
             NumberStyles.Float, CultureInfo.InvariantCulture, out value) && !float.IsNaN(value) && !float.IsInfinity(value);
         public string Encode() => (Color.HasValue ? Color.Value.ToString("X6") : "-") + "|" +
@@ -74,7 +75,7 @@ namespace SinmaiAlpha.ChartVisuals
     public static class VisualState
     {
         private static readonly HashSet<string> Types = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            { "tap", "each", "hold", "slide", "star", "slidestar", "break", "mine", "touch", "touchhold", "blockarea" };
+            { "tap", "each", "hold", "slide", "star", "slidestar", "break", "mine", "touch", "touchhold", "blockarea", "tapline" };
         public static bool IsKind(string kind) => kind == "color" || kind == "size" || kind == "alpha" ||
             kind == "colorv" || kind == "sizev" || kind == "alphav";
 

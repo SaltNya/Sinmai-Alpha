@@ -41,6 +41,7 @@ public static class ExtraMode
         if (string.IsNullOrWhiteSpace(path)) return null;
         try
         {
+            if (SinmaiAlpha.Notes.DirectSimaiSource.IsSlot(path)) return "Alpha";
             path = FileSystem.ResolvePath(path);
             var now = Environment.TickCount;
             // Animation callbacks run every frame. Do not stat the HDD on each

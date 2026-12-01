@@ -175,8 +175,6 @@ public partial class CustomNoteTypes
         PoolRoute route = null;
         if (FeaturesEnabled(__instance) && note != null)
         {
-            if (BounceSegmentsByType.Count > 0)
-                BounceTypeByNoteIndex[note.indexNote] = ResolveBounceType(note);
             var kind = GetNoteKind(note);
             if (kind != CustomNoteKind.None)
                 route = new PoolRoute { Controller = __instance, Note = note, Kind = kind, Fields = GetMineFieldsForNoteType(note.type.getEnum()) };

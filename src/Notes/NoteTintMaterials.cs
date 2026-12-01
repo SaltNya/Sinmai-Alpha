@@ -48,7 +48,7 @@ public partial class CustomNoteTypes
         }
     }
     private static bool ApplyNoteTintMaterial(SpriteRenderer render, Sprite source, Color vertex,
-        int? rgb, float? alpha, Material native = null, bool grayscale = false)
+        int? rgb, float? alpha, Material native = null, bool grayscale = false, float tintWeight = 1)
     {
         if (render == null || source == null || !LoadTouchProgressShader()) return false;
         var masked = native != null && native.shader != null && native.shader.name == "Custom/AroundFillShade";
@@ -76,7 +76,7 @@ public partial class CustomNoteTypes
         render.GetPropertyBlock(properties);
         properties.SetColor("_Color", Color.white);
         properties.SetColor("_NoteColor", rgb.HasValue
-            ? new Color(((rgb.Value >> 16) & 255) / 255f, ((rgb.Value >> 8) & 255) / 255f, (rgb.Value & 255) / 255f, 1)
+            ? new Color(((rgb.Value >> 16) & 255) / 255f, ((rgb.Value >> 8) & 255) / 255f, (rgb.Value & 255) / 255f, tintWeight)
             : new Color(1, 1, 1, 0));
         properties.SetFloat("_NoteAlpha", Mathf.Clamp01(alpha ?? 1));
         properties.SetFloat("_Brightness", 1); properties.SetFloat("_SrcHue", -1);
@@ -95,7 +95,7 @@ public partial class CustomNoteTypes
     {
         if (!BorrowedTintDefaults.TryGetValue(render, out var native)) native = render.sharedMaterial;
         if (ApplyNoteTintMaterial(render, picture, Color.white, value.Color, value.Alpha,
-            grayscale: mine && !value.Color.HasValue))
+            grayscale: mine && !value.Color.HasValue, tintWeight: value.TintWeight))
         {
             BorrowedTintDefaults[render] = native;
             return true;

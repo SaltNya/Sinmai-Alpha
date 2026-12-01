@@ -57,9 +57,8 @@ public partial class CustomNoteTypes
         public readonly List<(int Bar, int Grid, string Text)> PendingBounceSegments = new List<(int, int, string)>();
         public readonly Dictionary<string, List<(float Msec, float DurationSec)>> BounceSegmentsByType = new Dictionary<string, List<(float, float)>>();
         public readonly Dictionary<int, float> BounceDurationByNoteIndex = new Dictionary<int, float>();
-        public readonly Dictionary<int, string> BounceTypeByNoteIndex = new Dictionary<int, string>();
+        public readonly Dictionary<int, (float Start, float Direction)> BounceWindows = new();
         public bool _loggedBounce;
-        public readonly Dictionary<int, float> SpawnRadiusByNoteIndex = new();
         public readonly List<(float Msec, float Mult, float Cum)> MajdataSlideSv = new List<(float, float, float)>();
         public readonly List<(int Bar, int Grid, string Kind, string Text)> PendingRingSegments = new();
         public readonly List<RingChange> RingChanges = new();

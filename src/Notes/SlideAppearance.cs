@@ -20,6 +20,7 @@ public partial class CustomNoteTypes
     {
         public float Head, Launch, Speed, Option;
         public bool Touch;
+        public BirthSpeedCurve HsCurve;
         public SpriteRenderer[] Body, Stars;
         public GameObject[] StarObjects;
         public readonly Dictionary<SpriteRenderer, (float Native, float Applied)> Alphas = new();
@@ -46,7 +47,7 @@ public partial class CustomNoteTypes
         SlideAppearances.Remove(owner);
         var hs = ResolvePlayableHs(note);
         var referenceStyle = SpeedClass(note).SlideAppearance;
-        if (referenceStyle == 0 && Math.Abs(hs - 1) < .00001f) return;
+        if (referenceStyle == 0 && Math.Abs(hs - 1) < .00001f && !(VisualNotes.TryGetValue(note, out var payload) && payload.Hs != null)) return;
         var fields = Traverse.Create(owner);
         var lease = new SlideAppearanceLease
         {
@@ -56,6 +57,7 @@ public partial class CustomNoteTypes
             Option = ((int)Singleton<GamePlayManager>.Instance.GetGameScore(owner.MonitorId).UserOption.SlideSpeed - 10) * .1f,
             Touch = referenceStyle != 0 ? referenceStyle == 2 : IsTouchSlideAppearance(note)
         };
+        lease.HsCurve = PrepareBirthSpeed(note, fields.Field("DefaultMsec").GetValue<float>(), lease.Option);
         if (owner is SlideFan)
         {
             lease.Body = fields.Field("_spriteLines").GetValue<SpriteRenderer[]>();
@@ -88,7 +90,8 @@ public partial class CustomNoteTypes
         if (!SlideAppearances.TryGetValue(owner, out var lease) || owner.IsEnd()) return;
         var now = NotesManager.GetCurrentMsec();
         if (now + NoteJudge.JudgeAdjustMs >= lease.Head) return; // native trail owns arrows once input can consume them
-        var alpha = ScrollVisualTiming.SlideAppearance(now, lease.Head, lease.Launch, lease.Speed, lease.Option, lease.Touch).BodyAlpha;
+        var alpha = lease.HsCurve?.Fade(now)
+            ?? ScrollVisualTiming.SlideAppearance(now, lease.Head, lease.Launch, lease.Speed, lease.Option, lease.Touch).BodyAlpha;
         foreach (var sprite in lease.Body)
         {
             if (sprite == null) continue;

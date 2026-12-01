@@ -24,14 +24,21 @@ public partial class CustomNoteTypes
     private sealed class SkinLease
     {
         public SkinNote Note;
-        public SpriteRenderer Render;
-        public Sprite Model, Original, AppliedSprite;
+        public (SpriteRenderer Render, Sprite Replacement, Sprite Original)[] Parts;
         public int Monitor;
-        public bool Applied;
+        public void Apply()
+        {
+            for (int i = 0; i < Parts.Length; i++)
+            {
+                ref var part = ref Parts[i];
+                part.Original = part.Render.sprite;
+                part.Render.sprite = part.Replacement;
+            }
+        }
         public void Restore()
         {
-            if (Applied && Render != null && Render.sprite == AppliedSprite) Render.sprite = Original;
-            Applied = false;
+            foreach (var part in Parts)
+                if (part.Render != null && part.Render.sprite == part.Replacement) part.Render.sprite = part.Original;
         }
     }
     private static readonly ConditionalWeakTable<NoteData, SkinNote> NoteSkins = new();
@@ -133,11 +140,13 @@ public partial class CustomNoteTypes
         if (!(CustomNoteTypes.FeaturesEnabled(__instance))) {  return; }
 
             if (IsBorrowed(note) || !NoteSkins.TryGetValue(note, out var info) || info.Family.Length == 0) return;
-            var render = Traverse.Create(__instance).Field("SpriteRender").GetValue<SpriteRenderer>();
-            if (render == null) return;
-            var option = Singleton<GamePlayManager>.Instance.GetGameScore(__instance.MonitorId).UserOption;
-            var model = info.Family == "star" ? GameNoteImageContainer.NormalStar[(int)option.SlideDesign, (int)option.StarType] : GameNoteImageContainer.NormalTap[(int)option.TapDesign];
-            SkinOwners[__instance] = new SkinLease { Note = info, Render = render, Model = model, Monitor = __instance.MonitorId };
+            var renderers = __instance is TouchNoteB
+                ? (SpriteRenderer[])TouchPetals.GetValue(__instance)
+                : new[] { Traverse.Create(__instance).Field("SpriteRender").GetValue<SpriteRenderer>() };
+            var parts = renderers.Where(r => r != null && r.sprite != null)
+                .Select(r => (Render: r, Replacement: info.Assets.Create(info.Path, r.sprite), Original: r.sprite))
+                .Where(p => p.Replacement != null).ToArray();
+            if (parts.Length != 0) SkinOwners[__instance] = new SkinLease { Note = info, Parts = parts, Monitor = __instance.MonitorId };
         }
     }
     [HarmonyPrefix, HarmonyPriority(Priority.First - 10), HarmonyPatch(typeof(GameCtrl), "UpdateNotes")]
@@ -159,9 +168,7 @@ public partial class CustomNoteTypes
             var owner = pair.Key; var lease = pair.Value;
             if (owner == null || !owner.gameObject.activeInHierarchy || owner.IsEnd()) { lease.Restore(); SkinOwners.Remove(owner); continue; }
             if (owner is StarNote && Traverse.Create(owner).Field("MultiSlide").GetValue<bool>()) continue;
-            var skin = lease.Note.Assets.Create(lease.Note.Path, lease.Model);
-            if (skin == null) continue;
-            lease.Original = lease.Render.sprite; lease.AppliedSprite = skin; lease.Applied = true; lease.Render.sprite = skin;
+            lease.Apply();
         }
     }
     [HarmonyPrefix, HarmonyPatch(typeof(GameCtrl), "ForceNoteCollect")]

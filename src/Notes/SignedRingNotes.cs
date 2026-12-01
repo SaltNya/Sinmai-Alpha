@@ -32,6 +32,7 @@ public partial class CustomNoteTypes
     private static bool RingVisualActive(int index, float appear, float duration, float spawn, float now, float destroy = SpawnJudgeLine, bool once = false)
     {
         if (!HsMultByNoteIndex.TryGetValue(index, out var hs)) return false;
+        if (SpeedCurve(index) != null) return true;
         // Conversion marks every note as ReferenceMotion. That selects the
         // reference curve only when a chart actually changes movement; it must
         // not replace native approach/scale timing at unit SV/HS and default
@@ -163,7 +164,7 @@ public partial class CustomNoteTypes
 
             try
             {
-                if (TryBounceHoldPresentation(__instance)) return;
+                if (TryBouncePresentation(__instance)) return;
                 if (!TryRingPresentation(__instance, false, out var head)) return;
                 var noteObject = (GameObject)RingNoteObject.GetValue(__instance);
                 if (noteObject == null) return;

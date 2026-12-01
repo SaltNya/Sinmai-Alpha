@@ -287,9 +287,17 @@ public partial class CustomNoteTypes
             var rotate = route.Family == "star" || route.Family == "hold" || route.Family == "touchhold";
             lease.Body.transform.localRotation = Quaternion.Euler(0, 0, rotate ? Mathf.Atan2(tangent.y, tangent.x) * Mathf.Rad2Deg + 18 : 0);
             var visual = BorrowedVisual(note, route); var live = ResetVisualValue(lease.Live);
-            if (timeline != null && timeline.Streams.TryGetValue(VisualNotes.TryGetValue(note, out var payload) ? payload.Stream : "", out var changes))
+            var stream = VisualNotes.TryGetValue(note, out var payload) ? payload.Stream : "";
+            if (timeline != null && timeline.Streams.TryGetValue(stream, out var changes))
                 VisualState.Resolve(changes, now, visual, null, live);
+            if (timeline != null && timeline.Animation.TryGetValue(stream, out var animation))
+            {
+                double offset = payload?.ClockOffset ?? 0;
+                animation.Apply(visual, route.Family, now - offset, note.time.msec - offset, live);
+                if (live.Angle.HasValue) lease.Body.transform.localRotation *= Quaternion.Euler(0, 0, live.Angle.Value);
+            }
             var look = lease.Look;
+            look.TintWeight = live.TintWeight;
             look.Color = live.Color ?? visual.Base.Color; look.Alpha = live.Alpha ?? visual.Base.Alpha;
             look.X = live.X ?? visual.Base.X; look.Y = live.Y ?? visual.Base.Y;
             var size = route.Family == "star" ? 1.5f : 1;

@@ -185,84 +185,46 @@ public partial class CustomNoteTypes
         return true;
     }
 
-    private static void AddCurveEntry(Dictionary<string, List<(float Msec, float Mult)>> curves, string key, float msec, float mult)
-    {
-        if (!curves.TryGetValue(key, out var list))
-        {
-            list = new List<(float, float)>();
-            curves[key] = list;
-        }
-
-        list.Add((msec, mult));
-    }
-
-    /// <summary>把解析期 (bar, grid, 文本) 段转成 (msec, 倍率) 分表（全局 "" 键 + 分类键），
-    /// 每曲线按 msec 排序、同刻去重（保留后者）。
-    /// clearTimes 非空（SV）时：分类 NULL/FALSE 记入清除点（该类型回退全局），不进曲线；
-    /// clearTimes 为空（HS）时：分类 NULL 按 1.0 进曲线（Majdata：清除额外倍率）。</summary>
+    // Keep the last authored command for each type and time, including resets.
     private static void BuildSpeedCurves(NotesReader reader,
         List<(int Bar, int Grid, string Text)> pending,
         Dictionary<string, List<(float Msec, float Mult)>> curves,
         Dictionary<string, List<float>> clearTimes = null)
     {
-        var zero = new NotesTime(); zero.init(0, 0, reader);
+        var zero = new NotesTime(0, 0, reader);
+        var states = new Dictionary<string, Dictionary<float, float?>>();
         foreach (var seg in pending)
         {
-            var time = new NotesTime();
-            time.init(seg.Bar, seg.Grid, reader);
             var text = seg.Text;
-            var msec = (float)SinmaiAlpha.ChartVisuals.PreciseTiming.Decode(ref text, time.msec, zero.msec);
+            var grid = new NotesTime(seg.Bar, seg.Grid, reader);
+            var msec = (float)SinmaiAlpha.ChartVisuals.PreciseTiming.Decode(ref text, grid.msec, zero.msec);
             var bpm = reader.GetBPM_Time(msec);
-            if (text.Contains('='))
+            foreach (var part in text.Split(','))
             {
-                foreach (var pair in text.Split(','))
-                {
-                    var kv = pair.Split(new[] { '=' }, 2);
-                    if (kv.Length != 2) continue;
-                    var key = kv[0].Trim().ToLowerInvariant();
-                    if (!IsKnownSpeedType(key)) continue;
-                    var value = kv[1].Trim();
-                    var isNull = value.Equals("NULL", StringComparison.OrdinalIgnoreCase)
-                        || value.Equals("FALSE", StringComparison.OrdinalIgnoreCase);
-                    // At the same time the last authored state wins, including
-                    // NULL followed by a value. Don't give NULL unconditional priority.
-                    if (curves.TryGetValue(key, out var previous)) previous.RemoveAll(p => Math.Abs(p.Msec - msec) < .0001f);
-                    if (clearTimes != null && clearTimes.TryGetValue(key, out var previousClears)) previousClears.RemoveAll(t => Math.Abs(t - msec) < .0001f);
-                    if (isNull && clearTimes != null)
-                    {
-                        if (!clearTimes.TryGetValue(key, out var clearList))
-                            clearTimes[key] = clearList = new List<float>();
-                        clearList.Add(msec);
-                    }
-                    else
-                    {
-                        AddCurveEntry(curves, key, msec, isNull ? 1f : ParseSpeedValue(value, bpm));
-                    }
-                }
-            }
-            else
-            {
-                AddCurveEntry(curves, "", msec, ParseSpeedValue(text, bpm));
+                int split = part.IndexOf('=');
+                var key = split < 0 ? "" : part.Substring(0, split).Trim().ToLowerInvariant();
+                if (split >= 0 && !IsKnownSpeedType(key)) continue;
+                var raw = part.Substring(split + 1).Trim();
+                bool reset = raw.Equals("NULL", StringComparison.OrdinalIgnoreCase) || raw.Equals("FALSE", StringComparison.OrdinalIgnoreCase);
+                if (!states.TryGetValue(key, out var keys)) states[key] = keys = new Dictionary<float, float?>();
+                keys[msec] = reset && split >= 0 && clearTimes != null ? (float?)null : ParseSpeedValue(raw, bpm);
             }
         }
-
-        foreach (var list in curves.Values)
+        foreach (var entry in states)
         {
-            var ordered = list.OrderBy(p => p.Msec).ToList();
-            list.Clear(); list.AddRange(ordered);
-            for (var i = list.Count - 1; i > 0; i--)
+            foreach (var point in entry.Value.OrderBy(p => p.Key))
             {
-                if (list[i].Msec == list[i - 1].Msec)
+                if (point.Value.HasValue)
                 {
-                    list.RemoveAt(i - 1);
+                    if (!curves.TryGetValue(entry.Key, out var values)) curves[entry.Key] = values = new();
+                    values.Add((point.Key, point.Value.Value));
+                }
+                else
+                {
+                    if (!clearTimes.TryGetValue(entry.Key, out var clears)) clearTimes[entry.Key] = clears = new();
+                    clears.Add(point.Key);
                 }
             }
-        }
-
-        if (clearTimes != null)
-        {
-            foreach (var list in clearTimes.Values)
-                list.Sort();
         }
     }
 
@@ -342,71 +304,6 @@ public partial class CustomNoteTypes
         return GetGlobalMultAt(curves, msec);
     }
 
-    /// <summary>构建某类型的有效倍率曲线：类型段覆盖全局段；NULL 清除点之后回退全局。
-    /// 首段之前一律 1。仅类型有清除点（无真实段）时等效全局曲线。</summary>
-    private static List<(float Msec, float Mult)> BuildEffectiveCurve(
-        Dictionary<string, List<(float Msec, float Mult)>> curves,
-        Dictionary<string, List<float>> clears,
-        string type)
-    {
-        if (type == "" || !curves.ContainsKey(type))
-        {
-            if (IsStreamType(type)) return new List<(float Msec, float Mult)>();
-            return curves.TryGetValue("", out var g)
-                ? new List<(float Msec, float Mult)>(g)
-                : new List<(float Msec, float Mult)>();
-        }
-
-        // 流类型键（s1/s2/...）：完全独立——不合并全局段，非段处按原速 1。
-        var global = IsStreamType(type)
-            ? new List<(float Msec, float Mult)>()
-            : (curves.TryGetValue("", out var gv) ? gv : new List<(float Msec, float Mult)>());
-        var typed = curves[type];
-        var clearList = clears != null && clears.TryGetValue(type, out var cl)
-            ? cl
-            : new List<float>();
-
-        var times = new List<float>();
-        times.AddRange(global.Select(e => e.Msec));
-        times.AddRange(typed.Select(e => e.Msec));
-        times.AddRange(clearList);
-        times.Sort();
-        var uniq = new List<float>();
-        foreach (var t in times)
-        {
-            if (uniq.Count == 0 || uniq[uniq.Count - 1] != t)
-                uniq.Add(t);
-        }
-
-        var result = new List<(float Msec, float Mult)>();
-        var active = false;
-        foreach (var t in uniq)
-        {
-            var isClear = false;
-            for (var i = 0; i < clearList.Count; i++)
-            {
-                if (clearList[i] == t) { isClear = true; break; }
-            }
-
-            var typeAt = false;
-            var typeValue = 1f;
-            for (var i = 0; i < typed.Count; i++)
-            {
-                if (typed[i].Msec == t) { typeAt = true; typeValue = typed[i].Mult; break; }
-            }
-
-            if (isClear)
-                active = false;
-            else if (typeAt)
-                active = true;
-
-            // 流类型非段处=原速 1；普通类型非段处跟随全局。
-            result.Add((t, active ? typeValue : (IsStreamType(type) ? 1f : GetGlobalMultAt(curves, t))));
-        }
-
-        return result;
-    }
-
     /// <summary>预计算每类型的 ∫sv 累计（有效曲线：类型覆盖全局、NULL 清除后回退全局；
     /// 段前倍率 1 即 ∫0→t0 = t0）。scroll 只积 SV（MajdataViewAlpha 模型：
     /// HS 并入每音符 speed 窗口 W=d/HS，不进积分）——SV=0 冻结、负 SV 反向由积分自然体现。
@@ -430,36 +327,39 @@ public partial class CustomNoteTypes
             previousTime = point.Key;
             previousMult = point.Value;
         }
-        var typeKeys = new List<string>();
-        foreach (var kv in SvCurves)
+        SvCurves.TryGetValue("", out var global);
+        foreach (var key in SvCurves.Keys.Union(SvClearTimes.Keys))
         {
-            if (kv.Key != "" && !typeKeys.Contains(kv.Key))
-                typeKeys.Add(kv.Key);
-        }
+            var points = new SortedDictionary<float, (float? Global, float? Typed, bool SetTyped)>();
+            if (!IsStreamType(key) && global != null)
+                foreach (var p in global) points[p.Msec] = (p.Mult, null, false);
+            if (key.Length != 0 && SvCurves.TryGetValue(key, out var typed))
+                foreach (var p in typed)
+                {
+                    points.TryGetValue(p.Msec, out var old);
+                    points[p.Msec] = (old.Global, p.Mult, true);
+                }
+            if (SvClearTimes.TryGetValue(key, out var clears))
+                foreach (float time in clears)
+                {
+                    points.TryGetValue(time, out var old);
+                    points[time] = (old.Global, null, true);
+                }
 
-        foreach (var kv in SvClearTimes)
-        {
-            if (!typeKeys.Contains(kv.Key))
-                typeKeys.Add(kv.Key);
-        }
-
-        if (SvCurves.ContainsKey(""))
-            typeKeys.Add("");
-        foreach (var key in typeKeys)
-        {
-            var effective = BuildEffectiveCurve(SvCurves, SvClearTimes, key);
-            var list = effective.Select(e => e.Msec).Distinct().OrderBy(x => x).ToList();
-            var cum = new List<(float Msec, float Mult, float Cum)>();
-            var acc = list.Count > 0 ? list[0] : 0f;
-            for (var i = 0; i < list.Count; i++)
+            var curve = new List<(float Msec, float Mult, float Cum)>(points.Count);
+            float? local = null;
+            float fallback = 1, speed = 1, last = 0, distance = 0;
+            foreach (var p in points)
             {
-                var svMult = GetCurveMultAt(SvCurves, SvClearTimes, key, list[i]);
-                cum.Add((list[i], svMult, acc));
-                if (i + 1 < list.Count)
-                    acc += cum[i].Item2 * (list[i + 1] - list[i]);
+                distance += (p.Key - last) * speed;
+                last = p.Key;
+                fallback = p.Value.Global ?? fallback;
+                if (p.Value.SetTyped) local = p.Value.Typed;
+                speed = local ?? fallback;
+                if (curve.Count == 0 || curve[curve.Count - 1].Mult != speed)
+                    curve.Add((p.Key, speed, distance));
             }
-
-            SvCumCurves[key] = cum;
+            SvCumCurves[key] = curve;
         }
     }
 
@@ -540,6 +440,8 @@ public partial class CustomNoteTypes
 
     private static float GetNoteScroll(int index, float msec)
     {
+        var birthCurve = SpeedCurve(index);
+        if (birthCurve != null) return birthCurve.Scroll(msec);
         if (RuntimeCharts.Current.PreciseVisualNotes.Contains(index) && SvTypeByNoteIndex.TryGetValue(index, out var preciseType))
             return NoteSvIntegral(index, preciseType, msec);
         List<(float Msec, float Scroll, float Max)> table;

@@ -49,11 +49,13 @@ public partial class CustomNoteTypes
             {
                 var rgb = value?.Color ?? 0xFF0000;
                 Color = new Color(((rgb >> 16) & 255)/255f, ((rgb >> 8) & 255)/255f, (rgb & 255)/255f, value?.Alpha ?? 1);
+                if (value != null && value.TintWeight < 1)
+                    Color = UnityEngine.Color.Lerp(new Color(1, 0, 0, Color.a), Color, value.TintWeight);
                 Size = new Vector2(value?.X ?? 1, value?.Y ?? 1); CustomColor = value?.Color != null;
             }
         }
         private static float Progress(NoiseZoneEvent zone, double time) => zone.Controls != null
-            ? zone.Controls.WarningProgress(time - zone.Start, zone.NativeLead)
+            ? CustomNoteTypes.NoiseWarningProgress(zone, time)
             : time < zone.WarningStart || time >= zone.Start ? -1 : (float)((time - zone.WarningStart)/(zone.Start-zone.WarningStart));
 
         private readonly List<UnityEngine.Vector2> projected = new List<UnityEngine.Vector2>();
@@ -196,7 +198,7 @@ public partial class CustomNoteTypes
                     if (!selected.HasValue || zone.Start <= time && selected.Value.Start > time ||
                         (zone.Start <= time) == (selected.Value.Start <= time) && (zone.Start <= time ? zone.Start >= selected.Value.Start : zone.Start < selected.Value.Start)) selected = zone;
                 }
-                styles[i] = new NoiseZoneVisual(selected?.Controls?.Style(time - selected.Value.Start));
+                styles[i] = new NoiseZoneVisual(selected.HasValue ? CustomNoteTypes.NoiseStyle(selected.Value, time) : null);
                 if (warningCells[i] == null) warningCells[i] = new List<System.Numerics.Vector2>();
                 warningCells[i].Clear(); foreach(var point in cells[i]) warningCells[i].Add(ScalePoint(point,i));
                 warningShines[i] = warningZones[i] ? (float)(.06 * (1 + .5 * Math.Sin(time * 37.9))) : 0;

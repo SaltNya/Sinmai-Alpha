@@ -28,52 +28,12 @@ public partial class CustomNoteTypes
         public ComboDisplayCommands.Track ComboDisplay;
         public float Value(string kind, float time) => Tracks.TryGetValue(kind, out var track) ? track.Evaluate(time) : 0;
     }
-    private sealed class CoverLease
-    {
-        public GameObject Owner;
-        public bool Active;
-        public bool ToggleOwner;
-        public SpriteRenderer[] Sprites;
-        public Color[] Colors;
-        public bool[] SpriteEnabled;
-        public Graphic[] Graphics;
-        public Color[] GraphicColors;
-        public bool[] GraphicEnabled;
-        public void Apply(float alpha)
-        {
-            if (Owner == null) return;
-            alpha = PresentationViewportMath.CoverAlpha(alpha);
-            if (ToggleOwner) Owner.SetActive(true);
-            for (var i = 0; i < Sprites.Length; i++) if (Sprites[i] != null)
-            { var color = Colors[i]; color.a = alpha; Sprites[i].color = color; if (ToggleOwner) Sprites[i].enabled = true; }
-            for (var i = 0; i < Graphics.Length; i++) if (Graphics[i] != null)
-            { var color = GraphicColors[i]; color.a = alpha; Graphics[i].color = color; if (ToggleOwner) Graphics[i].enabled = true; }
-        }
-        public void ApplyPlayerBrightness(PresentationCommands.Track track, float time)
-        {
-            if (Owner == null) return;
-            if (!track.IsPlayerBrightnessActive(time)) { Restore(); return; }
-            if (ToggleOwner) Owner.SetActive(true);
-            for (var i = 0; i < Sprites.Length; i++) if (Sprites[i] != null)
-            { var color = Colors[i]; color.a = track.EvaluatePlayerBrightness(time, Colors[i].a); Sprites[i].color = color; if (ToggleOwner) Sprites[i].enabled = true; }
-            for (var i = 0; i < Graphics.Length; i++) if (Graphics[i] != null)
-            { var color = GraphicColors[i]; color.a = track.EvaluatePlayerBrightness(time, GraphicColors[i].a); Graphics[i].color = color; if (ToggleOwner) Graphics[i].enabled = true; }
-        }
-        public void Restore()
-        {
-            if (Owner == null) return;
-            for (var i = 0; i < Sprites.Length; i++) if (Sprites[i] != null) { Sprites[i].color = Colors[i]; Sprites[i].enabled = SpriteEnabled[i]; }
-            for (var i = 0; i < Graphics.Length; i++) if (Graphics[i] != null) { Graphics[i].color = GraphicColors[i]; Graphics[i].enabled = GraphicEnabled[i]; }
-            if (ToggleOwner) Owner.SetActive(Active);
-        }
-    }
     private static List<(int Bar, int Grid, string Kind, string Text)> PendingPresentation => RuntimeCharts.Current.PendingPresentation;
     private static readonly ConditionalWeakTable<NotesReader, PresentationTimeline> PresentationTimelines = new();
     private static readonly Dictionary<GameMonitor, ReferenceSideStatistics> PresentationPanels = new();
     private static readonly Dictionary<Camera, ChartShakeCamera> PresentationCameras = new();
     private static readonly Dictionary<Camera, ChartFrameMotion> PresentationMotionCameras = new();
     private static readonly List<Transform> MotionCovers = new();
-    private static readonly Dictionary<GameObject, CoverLease> PresentationCovers = new();
     private sealed class SharedTiledCover
     {
         public SpriteRenderer Source;
@@ -191,10 +151,13 @@ public partial class CustomNoteTypes
         BuildSubtitleCommands(__instance);
         BuildMediaCommands(__instance);
         var changes = new List<PresentationChange>();
+        var zero = new NotesTime(0, 0, __instance);
         foreach (var item in PendingPresentation)
         {
             var time = new NotesTime(); time.init(item.Bar, item.Grid, __instance);
-            if (PresentationCommands.Decode(item.Kind, item.Text, time.msec, out var change)) changes.Add(change);
+            var text = item.Text;
+            var onset = PreciseTiming.Decode(ref text, time.msec, zero.msec);
+            if (PresentationCommands.Decode(item.Kind, text, onset, out var change)) changes.Add(change);
             else MelonLogger.Warning("[Chart Presentation] Invalid " + item.Kind + ": " + item.Text);
         }
         BuildJudgeLineCommands(__instance, changes);
@@ -205,23 +168,6 @@ public partial class CustomNoteTypes
             else if (!JudgeLineCommands.IsKind(kind) && !JudgeLineExpansionCommands.IsKind(kind)) timeline.Tracks[kind] = new PresentationCommands.Track(changes, kind);
         PresentationTimelines.Remove(__instance); PresentationTimelines.Add(__instance, timeline);
         if (changes.Count != 0) MelonLogger.Msg("[Chart Presentation] Loaded " + changes.Count + " display/effect events");
-    }
-    private static void ApplyPresentationCover(GameObject owner, float alpha, bool toggleOwner = true, bool applyValue = true)
-    {
-        if (owner == null) return;
-        if (!PresentationCovers.TryGetValue(owner, out var lease))
-        {
-            var sprites = owner.GetComponentsInChildren<SpriteRenderer>(true);
-            var graphics = owner.GetComponentsInChildren<Graphic>(true);
-            // Inner cover owns the movie child; changing its active state would
-            // hide the background itself. Only its own renderer is a cover.
-            if (!toggleOwner) { sprites = owner.GetComponents<SpriteRenderer>(); graphics = owner.GetComponents<Graphic>(); }
-            lease = new CoverLease { Owner = owner, Active = owner.activeSelf, ToggleOwner = toggleOwner, Sprites = sprites,
-                Colors = sprites.Select(s => s.color).ToArray(), SpriteEnabled = sprites.Select(s => s.enabled).ToArray(),
-                Graphics = graphics, GraphicColors = graphics.Select(g => g.color).ToArray(), GraphicEnabled = graphics.Select(g => g.enabled).ToArray() };
-            PresentationCovers[owner] = lease;
-        }
-        if (applyValue) lease.Apply(alpha);
     }
     public static void ApplyChartPresentation(GameMonitor __instance)
     {
@@ -324,13 +270,12 @@ public partial class CustomNoteTypes
         ResetStarHeads();
         ReleaseNoteSkinAssets();
         ReleaseJudgeTextPresentation();
-        foreach (var lease in PresentationCovers.Values) lease.Restore();
         foreach (var lease in PresentationSharedCovers.Values) lease.Restore();
         foreach (var panel in PresentationPanels.Values) if (panel != null) Object.Destroy(panel.gameObject);
         foreach (var camera in PresentationCameras.Values) if (camera != null) { camera.Clear(); Object.Destroy(camera); }
         foreach (var camera in PresentationMotionCameras.Values) if (camera != null) { camera.Clear(); Object.Destroy(camera); }
         PresentationMotionCameras.Clear(); MotionCovers.Clear();
-        PresentationCovers.Clear(); PresentationSharedCovers.Clear(); PresentationCoverCopies.Clear(); PresentationPanels.Clear(); PresentationCameras.Clear(); PendingPresentation.Clear();
+        PresentationSharedCovers.Clear(); PresentationCoverCopies.Clear(); PresentationPanels.Clear(); PresentationCameras.Clear(); PendingPresentation.Clear();
     }
     [HarmonyPatch(typeof(NotesRecord), "addRecord", new[] { typeof(string) })]
     public static class PresentationRecordPatch

@@ -17,13 +17,30 @@ namespace SinmaiAlpha.Notes;
 
 public partial class CustomNoteTypes
 {
-    private sealed class VisualPayload { public VisualNote Note; public string Stream; public MajdataRegularPath SlideGeometry; }
-    private sealed class VisualTimeline { public readonly Dictionary<string, List<VisualChange>> Streams = new(); }
-    private sealed class VisualPart { public SpriteRenderer Native; public bool Guide, Mine, Hint, AlphaOnly; }
+    private sealed class VisualPayload
+    {
+        public VisualNote Note;
+        public bool RoundedSingle;
+        public int? RoundedGuideAngle;
+        public string Stream;
+        public MajdataRegularPath SlideGeometry;
+        public SkinNote SlideSkin;
+        public MuConvert.mai.NoteRamp Hs;
+        public float ClockOffset;
+    }
+    private sealed class VisualTimeline
+    {
+        public readonly Dictionary<string, List<VisualChange>> Streams = new();
+        public readonly Dictionary<string, DirectNoteAnimation> Animation = new();
+        public float ClockOffset;
+    }
+    private sealed class VisualPart { public SpriteRenderer Native, HoldBody; public SkinNote Skin; public bool Guide, Mine, Hint, AlphaOnly; }
     private sealed class VisualLease
     {
         public int Monitor;
         public VisualPayload Payload;
+        public DirectNoteAnimation Animation;
+        public double Birth;
         public readonly VisualValue Live = new(), Guide = new();
         public readonly List<VisualPart> Parts = new();
     }
@@ -186,15 +203,21 @@ public partial class CustomNoteTypes
             if (!VisualNotes.TryGetValue((NoteData)__args[0], out var payload)) return;
             bool Empty(VisualValue value) => !value.Color.HasValue && !value.X.HasValue && !value.Alpha.HasValue;
             var reader = NotesManager.Instance(__instance is NoteBase n ? n.MonitorId : ((SlideRoot)__instance).MonitorId).getReader();
-            if (Empty(payload.Note.Base) && Empty(payload.Note.Guide) &&
-                (!VisualTimelines.TryGetValue(reader, out var timeline) || !timeline.Streams.ContainsKey(payload.Stream))) return;
-            var lease = new VisualLease { Payload = payload,
+            VisualTimelines.TryGetValue(reader,out var timeline);
+            DirectNoteAnimation animation = null;
+            timeline?.Animation.TryGetValue(payload.Stream,out animation);
+            if (payload.SlideSkin == null && animation == null && Empty(payload.Note.Base) && Empty(payload.Note.Guide) &&
+                (timeline == null || !timeline.Streams.ContainsKey(payload.Stream))) return;
+            var lease = new VisualLease { Payload = payload, Animation = animation,
+                Birth = animation == null ? 0 : AnimationBirth(__instance, (NoteData)__args[0], payload, animation) - payload.ClockOffset,
                 Monitor = __instance is NoteBase note ? note.MonitorId : ((SlideRoot)__instance).MonitorId };
             var seen = new HashSet<SpriteRenderer>();
-            void Add(SpriteRenderer sprite, bool guide = false)
+            var holdBody = __instance is HoldNote || __instance is BreakHoldNote
+                ? Traverse.Create(__instance).Field("SpriteRender").GetValue<SpriteRenderer>() : null;
+            void Add(SpriteRenderer sprite, bool guide = false, bool skin = true)
             {
                 if (sprite != null && !VisualOverlayRenderers.Contains(sprite) && seen.Add(sprite))
-                    lease.Parts.Add(new VisualPart { Native = sprite, Guide = guide, Mine = lease.Payload.Note.Mine });
+                    lease.Parts.Add(new VisualPart { Native = sprite, HoldBody = holdBody, Guide = guide, Skin = skin && !guide ? payload.SlideSkin : null, Mine = lease.Payload.Note.Mine });
             }
             void AddObject(GameObject obj, bool guide = false)
             {
@@ -204,13 +227,13 @@ public partial class CustomNoteTypes
             if (__instance is SlideFan)
             {
                 foreach (var sprite in fields.Field("_spriteLines").GetValue<SpriteRenderer[]>()) Add(sprite);
-                foreach (var sprite in fields.Field("_effectSprites").GetValue<SpriteRenderer[]>()) Add(sprite);
+                foreach (var sprite in fields.Field("_effectSprites").GetValue<SpriteRenderer[]>()) Add(sprite, skin: false);
                 foreach (var star in fields.Field("_baseStarObjs").GetValue<GameObject[]>()) AddObject(star, true);
             }
             else if (__instance is SlideRoot)
             {
                 foreach (var sprite in fields.Field("_spriteRenders").GetValue<List<SpriteRenderer>>()) Add(sprite);
-                foreach (var arrow in fields.Field("_breakSpriteRenders").GetValue<List<BreakSlide>>()) AddObject(arrow?.gameObject);
+                foreach (var arrow in fields.Field("_breakSpriteRenders").GetValue<List<BreakSlide>>()) Add(arrow?.SpriteRender);
                 AddObject(fields.Field("_baseStarNote").GetValue<GameObject>(), true);
             }
             else
@@ -232,15 +255,16 @@ public partial class CustomNoteTypes
         }
     }
 
-    private static void ApplyVisualPart(VisualPart part, VisualValue live, VisualValue baseline)
+    private static void ApplyVisualPart(VisualPart part, VisualValue live, VisualValue baseline, float? lineAlpha = null)
     {
         var native = part.Native;
         if (native == null || !native.enabled || !native.gameObject.activeInHierarchy || native.sprite == null) return;
         var progress = IsTouchProgressMaterial(native);
         var color = part.AlphaOnly ? null : progress ? live.Color : live.Color ?? baseline.Color;
-        var alpha = progress ? live.Alpha : live.Alpha ?? baseline.Alpha;
+        var alpha = lineAlpha ?? (progress ? live.Alpha : live.Alpha ?? baseline.Alpha);
         var x = part.Hint ? null : live.X ?? baseline.X; var y = part.Hint ? null : live.Y ?? baseline.Y;
-        if (!color.HasValue && !alpha.HasValue && !x.HasValue) return;
+        float angle = part.Hint ? 0 : live.Angle ?? 0;
+        if (!color.HasValue && !alpha.HasValue && !x.HasValue && angle == 0 && part.Skin == null) return;
         if (!VisualOverlays.TryGetValue(native, out var overlay) || overlay.Render == null)
         {
             var obj = new GameObject("AquaMai Note Visual"); obj.layer = native.gameObject.layer;
@@ -250,12 +274,13 @@ public partial class CustomNoteTypes
         }
         var render = overlay.Render;
         var source = part.Mine && color.HasValue ? GetMineColorSprite(native.sprite) : native.sprite;
+        if (part.Skin != null) source = part.Skin.Assets.Create(part.Skin.Path,source) ?? source;
         render.sprite = source;
         render.sharedMaterial = native.sharedMaterial;
         native.GetPropertyBlock(overlay.Properties); render.SetPropertyBlock(overlay.Properties);
         if (progress) ApplyTouchProgressLiveVisual(render, live);
         var gpuTint = !part.Hint && !progress && (color.HasValue || alpha.HasValue) &&
-            ApplyNoteTintMaterial(render, source, native.color, color, alpha, native.sharedMaterial);
+            ApplyNoteTintMaterial(render, source, native.color, color, alpha, native.sharedMaterial, tintWeight: live.TintWeight);
         if (!progress && !gpuTint && color.HasValue)
             render.sprite = GetVisualTintSprite(source, color.Value, native.color);
         var tinted = color.HasValue && render.sprite != native.sprite;
@@ -266,6 +291,16 @@ public partial class CustomNoteTypes
         render.maskInteraction = native.maskInteraction;
         var c = native.color;
         render.color = progress || gpuTint ? c : tinted ? new Color(1, 1, 1, c.a * (alpha ?? 1)) : new Color(c.r, c.g, c.b, c.a * (alpha ?? 1));
+        var rotation = Quaternion.Euler(0, 0, angle);
+        render.transform.localRotation = rotation;
+        render.transform.localPosition = Vector3.zero;
+        if (angle != 0 && part.HoldBody != null)
+        {
+            // Sinmai draws the stretched body around its centre, in 100 units per Majdata unit.
+            var head = Vector3.up * (Math.Max(0, part.HoldBody.size.y - 140) * .5f);
+            var pivot = native.transform.InverseTransformPoint(part.HoldBody.transform.TransformPoint(head));
+            render.transform.localPosition = pivot - rotation * pivot;
+        }
         render.transform.localScale = new Vector3(x ?? 1, y ?? 1, 1);
         overlay.Enabled = native.enabled; overlay.Applied = true;
         native.enabled = false; render.gameObject.SetActive(true);
@@ -309,10 +344,18 @@ public partial class CustomNoteTypes
                     VisualState.Resolve(changes, NotesManager.GetCurrentMsec(), payload.Note, null, live);
                     if (payload.Note.Family == "slide") VisualState.Resolve(changes, NotesManager.GetCurrentMsec(), payload.Note, "slidestar", guide);
                 }
+                float? lineAlpha = null;
+                if (lease.Animation != null)
+                {
+                    double now = NotesManager.GetCurrentMsec() - payload.ClockOffset;
+                    lineAlpha = lease.Animation.TapLineAlpha(payload.Note.ExactHeadMsec ?? now, now, lease.Birth);
+                    lease.Animation.Apply(payload.Note,payload.Note.Family,now,lease.Birth,live);
+                    if (payload.Note.Family == "slide") lease.Animation.Apply(payload.Note,"slidestar",now,lease.Birth,guide);
+                }
                 foreach (var part in lease.Parts)
                 {
                     if (part.Hint && (part.Native == null || !part.Native.transform.IsChildOf(pair.Key.transform))) continue;
-                    ApplyVisualPart(part, part.Guide ? guide : live, part.Guide ? payload.Note.Guide : payload.Note.Base);
+                    ApplyVisualPart(part, part.Guide ? guide : live, part.Guide ? payload.Note.Guide : payload.Note.Base, part.Hint ? lineAlpha : null);
                 }
             }
         }
@@ -321,7 +364,7 @@ public partial class CustomNoteTypes
 
     private static VisualValue ResetVisualValue(VisualValue value)
     {
-        value.Color = null; value.X = null; value.Y = null; value.Alpha = null;
+        value.Color = null; value.X = null; value.Y = null; value.Alpha = null; value.Angle = null; value.TintWeight = 1;
         return value;
     }
 

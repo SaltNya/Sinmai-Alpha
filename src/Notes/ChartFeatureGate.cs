@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -25,7 +25,6 @@ internal static class ChartFeatureGate
     private static readonly bool?[] HoldTap = new bool?[2];
     // Other Alpha extensions do not opt a chart into different input ordering.
     internal static bool AllowTapInHold(int monitor) => monitor >= 0 && monitor < HoldTap.Length && HoldTap[monitor] == true;
-    internal static bool DetectHoldTap(string path, int difficulty) => DetectHoldTapOverride(path, difficulty) == true;
     internal static bool? DetectHoldTapOverride(string path, int difficulty)
     {
         if (string.IsNullOrWhiteSpace(path) || IsA000(path)) return null;
@@ -73,6 +72,7 @@ internal static class ChartFeatureGate
     internal static bool Detect(string path, string text = null)
     {
         if (IsA000(path)) return false;
+        if (DirectSimaiSource.IsSlot(path)) return true;
         if (text != null) return ContainsExtensions(text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
         if (string.IsNullOrWhiteSpace(path)) return false;
         try

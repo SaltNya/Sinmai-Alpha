@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using SinmaiAlpha.Hosting;
+using SinmaiAlpha.ChartVisuals;
 using DB;
 using HarmonyLib;
 using MAI2.Util;
@@ -27,10 +28,7 @@ public partial class CustomNoteTypes
     private static Dictionary<string, List<(float Msec, float DurationSec)>> BounceSegmentsByType => RuntimeCharts.Current.BounceSegmentsByType;
     // 每音符预计算的 bounce 时长（indexNote → 秒，0=无 bounce）。
     private static Dictionary<int, float> BounceDurationByNoteIndex => RuntimeCharts.Current.BounceDurationByNoteIndex;
-    // 每音符的 bounce 类型键（indexNote → tap/star/hold/break）。
-    private static Dictionary<int, string> BounceTypeByNoteIndex => RuntimeCharts.Current.BounceTypeByNoteIndex;
     private static bool _loggedBounce { get => RuntimeCharts.Current._loggedBounce; set => RuntimeCharts.Current._loggedBounce = value; }
-    private static Dictionary<int, float> SpawnRadiusByNoteIndex => RuntimeCharts.Current.SpawnRadiusByNoteIndex;
 
     [HarmonyPrefix]
     [HarmonyPatch(typeof(NotesRecord), "addRecord", new[] { typeof(string) })]
@@ -59,7 +57,7 @@ public partial class CustomNoteTypes
         PendingBounceSegments.Clear();
         BounceSegmentsByType.Clear();
         BounceDurationByNoteIndex.Clear();
-        BounceTypeByNoteIndex.Clear();
+        RuntimeCharts.Current.BounceWindows.Clear();
         _loggedBounce = false;
     }
 
@@ -127,13 +125,15 @@ public partial class CustomNoteTypes
                 list.Add((msec, duration));
             }
 
+            var zero = new NotesTime(0, 0, __instance);
+            var precise = DirectSimaiSource.IsSlot(__instance.GetHeader()._notesName);
             foreach (var seg in PendingBounceSegments)
             {
                 var time = new NotesTime();
                 time.init(seg.Bar, seg.Grid, __instance);
-                var msec = time.msec;
-                var bpm = __instance.GetBPM_Time(msec);
                 var text = seg.Text.Trim();
+                var msec = (float)PreciseTiming.Decode(ref text, time.msec, zero.msec);
+                var bpm = __instance.GetBPM_Time(msec);
 
                 if (text.Contains('='))
                 {
@@ -165,17 +165,9 @@ public partial class CustomNoteTypes
             }
 
             // 每类型按 msec 排序、同刻去重（保留后者）。
-            foreach (var list in BounceSegmentsByType.Values)
-            {
-                list.Sort((a, b) => a.Msec.CompareTo(b.Msec));
-                for (var i = list.Count - 1; i > 0; i--)
-                {
-                    if (System.Math.Abs(list[i].Msec - list[i - 1].Msec) < 0.5f)
-                    {
-                        list.RemoveAt(i - 1);
-                    }
-                }
-            }
+            foreach (var key in BounceSegmentsByType.Keys.ToArray())
+                BounceSegmentsByType[key] = BounceSegmentsByType[key].OrderBy(entry => entry.Msec)
+                    .GroupBy(entry => entry.Msec).Select(group => group.Last()).ToList();
 
             // 预构建每音符 bounce 时长表。
             try
@@ -183,16 +175,17 @@ public partial class CustomNoteTypes
                 var noteList = __instance.GetNoteList();
                 if (noteList != null)
                 {
+                    RuntimeCharts.Current.BounceWindows.Clear();
                     BounceDurationByNoteIndex.Clear();
-                    BounceTypeByNoteIndex.Clear();
                     foreach (var note in noteList)
                     {
                         if (note == null) continue;
                         var baseType = ResolveBounceType(note);
                         var type = !string.IsNullOrEmpty(baseType) && StreamTypeByNoteIndex.TryGetValue(note.indexNote, out var streamType)
                             ? streamType : baseType;
-                        BounceTypeByNoteIndex[note.indexNote] = type;
-                        BounceDurationByNoteIndex[note.indexNote] = GetBounceDurationAt(note.time.msec, type);
+                        var onset = precise && VisualNotes.TryGetValue(note, out var p) && p.Note.ExactHeadMsec.HasValue
+                            ? (float)(p.Note.ExactHeadMsec.Value + zero.msec) : note.time.msec;
+                        BounceDurationByNoteIndex[note.indexNote] = GetBounceDurationAt(onset, type);
                     }
                 }
             }
@@ -224,10 +217,6 @@ public partial class CustomNoteTypes
     [HarmonyPrefix]
     [HarmonyPatch(typeof(NotesReader), "loadMa2")]
     public static void LoadMa2SpawnResetPrefix() => ResetRingCommands();
-
-    private static float GetSpawnRadiusAt(float msec, string type)
-        => SinmaiAlpha.ChartVisuals.RingState.Resolve(RingChanges, msec,
-            new SinmaiAlpha.ChartVisuals.VisualNote { Family = type }, IsStreamType(type) ? type : "").Spawn;
 
     [HarmonyPostfix]
     [HarmonyPatch(typeof(NotesReader), "loadMa2Main")]

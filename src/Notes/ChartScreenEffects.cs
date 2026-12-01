@@ -61,7 +61,6 @@ internal sealed class ChartScreenEffects : IDisposable
         try
         {
             var seconds = (float)(now * .001); var priorSeconds = (float)(previousTime * .001);
-            var advanced = seconds != priorSeconds;
             if (seconds < priorSeconds || seconds - priorSeconds > .5f) ReleaseHistory();
             previousTime = now;
             var blur = Value("gaussian", now); var neon = Value("neon", now);
@@ -88,25 +87,26 @@ internal sealed class ChartScreenEffects : IDisposable
             // Allocate at the initial inactive chart frame, never on the first
             // SHAKE/GLITCH. Keep the same full-resolution rendering semantics.
             if (hasTrail) EnsureHistory();
-            if (!active && !hasTrail) { trailActive = false; trailSeed = 0; return false; }
+            bool showTrail = trail > .001f;
+            bool prepareTrail = !showTrail && hasTrail && Upcoming(now);
+            if (!showTrail)
+            {
+                trailActive = false;
+                trailFrames = 0;
+                if (!prepareTrail) trailSeed = 0;
+            }
+            if (!active && (!prepareTrail || trailSeed == history.Length)) return false;
             Capture(source, bounds, visible);
-            if (hasTrail)
+            if (showTrail && !trailActive)
             {
-                EnsureHistory();
-                if (trailSeed < 3)
-                {
-                    for (var i = 0; i < history.Length; i++) Graphics.Blit(input, history[i]);
-                    trailSeed = 3; trailFrames = 0;
-                }
+                // A jump straight into an effect can skip all or part of the preparation.
+                while (trailSeed < history.Length) Graphics.Blit(input, history[trailSeed++]);
                 trailActive = true;
+                trailFrames = 0;
             }
-            else
-            {
-                trailActive = false; trailSeed = 0;
-            }
-            // Reference history follows raw frames throughout a chart with Trail,
-            // including inactive spans, and advances only when chart time changes.
-            if (!active) { AdvanceHistory(advanced); return false; }
+            else if (prepareTrail && trailSeed < history.Length)
+                Graphics.Blit(input, history[trailSeed++]);
+            if (!active) return false;
             effect.SetFloat("_Blur", blur); effect.SetFloat("_Neon", neon); effect.SetFloat("_Trail", trail);
             effect.SetFloat("_Brightness", brightness); effect.SetFloat("_Saturation", saturation); effect.SetFloat("_Contrast", contrast);
             effect.SetFloat("_Rainbow", rainbow); effect.SetFloat("_Vignette", vignette); effect.SetFloat("_Glitch", glitch);
@@ -133,7 +133,7 @@ internal sealed class ChartScreenEffects : IDisposable
             }
             for (var i = 0; i < 3; i++) effect.SetTexture("_HistoryTex" + (i == 0 ? "" : (i + 1).ToString()), trailActive ? (Texture)history[i] : Texture2D.blackTexture);
             Graphics.Blit(input, output, effect);
-            AdvanceHistory(advanced);
+            AdvanceHistory();
             var uv = Relative(visible, bounds);
             Draw(destination, PixelRect(visible, source.width, source.height), output, uv);
             return true;
@@ -147,9 +147,9 @@ internal sealed class ChartScreenEffects : IDisposable
         finally { RenderTexture.active = previous; }
     }
 
-    private void AdvanceHistory(bool advanced)
+    private void AdvanceHistory()
     {
-        if (!trailActive || !advanced || ++trailFrames < 5) return;
+        if (!trailActive || ++trailFrames < 5) return;
         Graphics.Blit(history[1], history[2]); Graphics.Blit(history[0], history[1]); Graphics.Blit(input, history[0]); trailFrames = 0;
     }
     private Vector2 Shake(double now)

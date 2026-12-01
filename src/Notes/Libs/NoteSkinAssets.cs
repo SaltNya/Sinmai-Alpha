@@ -60,7 +60,15 @@ public sealed class NoteSkinAssets
         if (texture == null) { sprites[key] = null; return null; }
         var width = model != null && model.rect.width > 0 ? model.rect.width / model.pixelsPerUnit : 0;
         var ppu = width > .0001f ? texture.width / width : 100f;
-        var sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(.5f, .5f), ppu);
+        var border = Vector4.zero;
+        if (model != null && model.rect.width > 0 && model.rect.height > 0)
+        {
+            float x = texture.width / model.rect.width, y = texture.height / model.rect.height;
+            var original = model.border;
+            border = new Vector4(original.x * x, original.y * y, original.z * x, original.w * y);
+        }
+        var sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
+            new Vector2(.5f, .5f), ppu, 0, SpriteMeshType.FullRect, border);
         sprite.name = safe;
         sprites[key] = sprite;
         return sprite;

@@ -54,23 +54,30 @@ public partial class CustomNoteTypes
         [HarmonyPostfix]
         public static void Postfix(NotesReader __instance, int ____playerID)
         {
-        if (!(CustomNoteTypes.FeaturesEnabled(__instance))) {  return; }
-
-            var chart = new NoiseChart();
-            var option = Singleton<GamePlayManager>.Instance.GetGameScore(____playerID).UserOption;
-            var speed = GetNoisePlayerTapSpeed(option.GetNoteSpeed);
-            foreach (var record in PendingNoiseZones)
-            {
-                if (!NoiseZoneSpec.TryDecode(record.Text, out var spec))
-                { MelonLogger.Warning("[Noise Zone] Invalid composition record: " + record.Text); continue; }
-                var start = new NotesTime(); start.init(record.Bar, record.Grid, __instance);
-                chart.Events.Add(new NoiseZoneEvent(spec.Sensor, start.msec / 1000d, spec.Duration,
-                    spec.Controls == null ? NoiseWarningLead(speed, spec.Hs) : 240d / (option.GetTouchSpeed.IsValid() ? option.GetTouchSpeed.GetValue() : 850f) * 1.25, spec.Controls));
-            }
-            chart.Timeline.Configure(chart.Events);
-            NoiseCharts.Remove(__instance); NoiseCharts.Add(__instance, chart);
-            if (chart.Events.Count > 0) MelonLogger.Msg("[Noise Zone] Loaded " + chart.Events.Count + " independent region events; no score notes added");
+            if (!FeaturesEnabled(__instance)) return;
+            var records = PendingNoiseZones.Select(r => ((double)new NotesTime(r.Bar, r.Grid, __instance).msec, r.Text, ""));
+            BuildNoiseChart(__instance, ____playerID, records, null);
         }
+    }
+
+    private static void BuildNoiseChart(NotesReader reader, int player, IEnumerable<(double Ms, string Text, string Stream)> records, VisualTimeline animation)
+    {
+        var chart = new NoiseChart();
+        var option = Singleton<GamePlayManager>.Instance.GetGameScore(player).UserOption;
+        var speed = GetNoisePlayerTapSpeed(option.GetNoteSpeed);
+        foreach (var record in records)
+        {
+            if (!NoiseZoneSpec.TryDecode(record.Text, out var spec))
+            { MelonLogger.Warning("[Noise Zone] Invalid composition record: " + record.Text); continue; }
+            var zone = new NoiseZoneEvent(spec.Sensor, record.Ms / 1000, spec.Duration,
+                spec.Controls == null ? NoiseWarningLead(speed, spec.Hs) : 240d / (option.GetTouchSpeed.IsValid() ? option.GetTouchSpeed.GetValue() : 850f) * 1.25, spec.Controls);
+            if (animation != null && animation.Animation.TryGetValue(record.Stream, out var track))
+                BindNoiseAnimation(zone, track, animation.ClockOffset);
+            chart.Events.Add(zone);
+        }
+        chart.Timeline.Configure(chart.Events);
+        NoiseCharts.Remove(reader); NoiseCharts.Add(reader, chart);
+        if (chart.Events.Count > 0) MelonLogger.Msg("[Noise Zone] Loaded " + chart.Events.Count + " independent region events; no score notes added");
     }
     internal static bool IsNoiseAreaBlocked(int monitor, int nativeArea)
     {

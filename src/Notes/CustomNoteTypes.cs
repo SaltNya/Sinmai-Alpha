@@ -281,7 +281,7 @@ public partial class CustomNoteTypes
     };
     private const float NoteScrollCoverMsec = 10000f;
 
-    // 每帧反射字段缓存（SvRealTimeVisualPostfix / BounceNoteVisualPostfix 每帧每 note 调用，
+    // 每帧反射字段缓存（SvRealTimeVisualPostfix 每帧每 note 调用，
     // Traverse 字符串查找在变速段 note 密集时会造成卡顿）。
     private static readonly FieldInfo FNoteIndex = AccessTools.Field(typeof(NoteBase), "NoteIndex");
     private static readonly FieldInfo FAppearMsec = AccessTools.Field(typeof(NoteBase), "AppearMsec");
@@ -316,20 +316,9 @@ public partial class CustomNoteTypes
      *                                    覆盖全局；分类 NULL = 该类型不弹跳
      * 时长格式（与 Majdata 一致）：秒数（0.5）或 N:M（N 分音符 M 连音，按该时刻 BPM 换算）。
      *
-     * 实现（移植 MajdataViewAlpha NoteDrop.GetBounceDistance / TapBase.Update）：
-     *   judgeOffset = now - AppearMsec（ms），弹跳窗口 [-B, 0)
-     *   elapsed = clamp(judgeOffset + B, 0, B)；half = B/2
-     *   a = 8×(4.8 - 1.225)/B²；fromApex = elapsed - half
-     *   distance = 1.225 + 0.5×a×fromApex²   （4.8=判定线，1.225=生成半径，抛物线往返）
-     *   映射到游戏坐标：t = (distance - 1.225)/(4.8 - 1.225)，
-     *   y = StartPos + (EndPos - StartPos)×t（t=1 判定线，t=0 生成点）
-     * 弹跳窗口前音符隐藏（alpha=0，对应 Majdata 的 forceRenderingOff）；
-     * 判定路径完全不 patch——弹跳回到判定线的时刻 = 音频判定时刻，判定不受影响。
-     * 与 SV（等效流速）、HS 正交：bounce 用原始时间驱动。
-     * ========== ========== ========== ========== ========== ========== ========== ==========
+     * 弹跳进度由累计 SV 和音符 HS 决定，Tap、Star、Hold 共用同一轨迹。
+     * 出生前隐藏，弹跳期间本体和辅助线同步更新。详见 TryBouncePresentation。
      */
-    private const float BounceSpawnRadius = 1.225f;
-    private const float BounceJudgeLine = 4.8f;
 
     /*
      * ========== ========== ========== ========== ========== ========== ========== ==========
