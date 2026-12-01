@@ -6,6 +6,8 @@ using HarmonyLib;
 using MAI2.Util;
 using Manager;
 using MelonLoader;
+using Monitor;
+using Monitor.MusicSelect.ChainList;
 using SinmaiAlpha.Assets;
 using SinmaiAlpha.Hosting;
 using UnityEngine;
@@ -15,7 +17,7 @@ namespace SinmaiAlpha.Difficulty;
 
 public static partial class ExtraDifficulty
 {
-    private sealed class LevelLabel { public Texture2D Texture; }
+    private sealed class LevelLabel { public LevelGlyphs Art; public Image Question; }
     private static readonly ConditionalWeakTable<SpriteCounter, LevelLabel> LevelLabels = new();
     private static readonly Dictionary<string, ChartFlags> LevelFlags = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> LevelTextWarnings = new();
@@ -39,27 +41,23 @@ public static partial class ExtraDifficulty
         { MelonLogger.Warning("[CustomLevelText] " + e.Message); }
         LevelFlags[key] = flags; return flags;
     }
-    private static void BindLevelText(object owner, int difficulty, bool utage, DifficultyTheme theme)
+    private static LevelGlyphs GetLevelArt(object owner, int difficulty, bool utage, DifficultyTheme theme, Sprite[] sheet)
     {
-        var flags = !utage ? CustomLevelFlags(Identity(owner as Component), difficulty) : null;
-        Texture2D texture = null;
-        if (flags?.CustomLevelText == true && !string.IsNullOrWhiteSpace(flags.LevelText))
+        var flags = utage ? null : CustomLevelFlags(Identity(owner as Component), difficulty);
+        if (flags?.CustomLevelText != true || string.IsNullOrWhiteSpace(flags.LevelText)) return null;
+        try
         {
-            try
-            {
-                var color = NativeLevelColor(difficulty);
-                if (theme != null) ColorUtility.TryParseHtmlString(theme.Color, out color);
-                texture = LevelTextStyle.Get(flags.LevelText, color);
-                if (texture == null && LevelTextWarnings.Add(flags.LevelText))
-                    MelonLogger.Warning("[CustomLevelText] Native Rodin font or rendered glyphs unavailable; keeping native level: " + flags.LevelText);
-            }
-            catch (Exception e)
-            { if (LevelTextWarnings.Add(flags.LevelText)) MelonLogger.Warning("[CustomLevelText] Keeping native level: " + e.Message); }
+            var color = NativeLevelColor(difficulty);
+            if (theme != null) ColorUtility.TryParseHtmlString(theme.Color, out color);
+            var art = LevelGlyphs.Get(flags.LevelText, color, sheet);
+            if (art == null && LevelTextWarnings.Add(flags.LevelText))
+                MelonLogger.Warning("[CustomLevelText] Level glyphs unavailable: " + flags.LevelText);
+            return art;
         }
-        foreach (var name in new[] { "_digitLevel", "_doubleDigitLevel", "_difficultySingle", "_difficultyDouble", "_singleLevel", "_doubleLevel" })
+        catch (Exception e)
         {
-            var counter = Field<SpriteCounter>(owner, name); if (counter == null) continue;
-            SetLevelLabel(counter, texture);
+            if (LevelTextWarnings.Add(flags.LevelText)) MelonLogger.Warning("[CustomLevelText] Keeping native level: " + e.Message);
+            return null;
         }
     }
     private static Color NativeLevelColor(int difficulty)
@@ -71,53 +69,45 @@ public static partial class ExtraDifficulty
     {
         var textures = new HashSet<Texture2D>();
         foreach (var counter in Resources.FindObjectsOfTypeAll<SpriteCounter>())
-            if (LevelLabels.TryGetValue(counter, out var label) && label.Texture != null) textures.Add(label.Texture);
+            if (LevelLabels.TryGetValue(counter, out var label) && label.Art?.Texture != null) textures.Add(label.Art.Texture);
         return textures;
     }
-    private static void SetLevelLabel(SpriteCounter counter, Texture2D texture)
+    private static Image QuestionMarker(object owner, string counterField)
     {
-        if (texture == null)
+        string name = owner switch {
+            MusicChainCardObejct _ => "_difficultyUtageQuesionMark",
+            TrackStartMonitor _ => "_utageQuestion",
+            MusicInfomationController _ or SingleResultCardController _ or TotalResultPlayer _ => "_utageQuestionMark",
+            _ => null
+        };
+        if (name == null) return null;
+        var single = counterField == "_digitLevel" || counterField == "_difficultySingle" || counterField == "_singleLevel";
+        return Field<GameObject>(owner, name + (single ? "SingleDigit" : "DoubleDigit"))?.GetComponentInChildren<Image>(true);
+    }
+    private static void SetLevelLabel(SpriteCounter counter, LevelGlyphs art, Image question)
+    {
+        if (art == null)
         {
             if (LevelLabels.Remove(counter)) counter.SetAllDirty();
             return;
         }
         var label = LevelLabels.GetValue(counter, _ => new LevelLabel());
-        if (label.Texture == texture) return;
-        label.Texture = texture; counter.SetAllDirty();
+        if (label.Art == art && label.Question == question) return;
+        label.Art = art; label.Question = question; counter.SetAllDirty();
     }
 
     [HarmonyPatch(typeof(SpriteCounter), "mainTexture", MethodType.Getter)]
     public static class CustomLevelTexturePatch
     {
         public static void Postfix(SpriteCounter __instance, ref Texture __result)
-        { if (LevelLabels.TryGetValue(__instance, out var label) && label.Texture != null) __result = label.Texture; }
+        { if (LevelLabels.TryGetValue(__instance, out var label) && label.Art?.Texture != null) __result = label.Art.Texture; }
     }
-    [HarmonyPatch(typeof(SpriteCounter), "OnPopulateMesh")]
+    [HarmonyPatch(typeof(SpriteCounter), "OnPopulateMesh", typeof(VertexHelper))]
     public static class CustomLevelMeshPatch
     {
         public static void Postfix(SpriteCounter __instance, VertexHelper vh)
         {
-            if (!LevelLabels.TryGetValue(__instance, out var label) || label.Texture == null || vh.currentVertCount == 0) return;
-            var min = new Vector2(float.MaxValue, float.MaxValue); var max = new Vector2(float.MinValue, float.MinValue);
-            var vertex = new UIVertex(); var color = Color.white;
-            for (var i = 0; i < vh.currentVertCount; i++)
-            {
-                vh.PopulateUIVertex(ref vertex, i);
-                min = Vector2.Min(min, vertex.position); max = Vector2.Max(max, vertex.position);
-                if (i == 0) color = vertex.color;
-            }
-            var fit = Mathf.Min((max.x - min.x) / label.Texture.width, (max.y - min.y) / label.Texture.height) * LevelTextStyle.DisplayScale;
-            if (fit <= 0) return;
-            var center = (min + max) * .5f;
-            center.x += (max.x - min.x) * LevelTextStyle.DisplayOffsetX;
-            center.y += (max.y - min.y) * LevelTextStyle.DisplayOffsetY;
-            var half = new Vector2(label.Texture.width, label.Texture.height) * (.5f * fit);
-            vh.Clear();
-            vh.AddVert(new Vector3(center.x - half.x, center.y - half.y), color, new Vector2(0, 0));
-            vh.AddVert(new Vector3(center.x - half.x, center.y + half.y), color, new Vector2(0, 1));
-            vh.AddVert(new Vector3(center.x + half.x, center.y + half.y), color, new Vector2(1, 1));
-            vh.AddVert(new Vector3(center.x + half.x, center.y - half.y), color, new Vector2(1, 0));
-            vh.AddTriangle(0, 1, 2); vh.AddTriangle(2, 3, 0);
+            if (LevelLabels.TryGetValue(__instance, out var label)) label.Art.Draw(vh, __instance, label.Question);
         }
     }
     // Unity's legacy OS Font exposes no embedded font bytes to TextCore.

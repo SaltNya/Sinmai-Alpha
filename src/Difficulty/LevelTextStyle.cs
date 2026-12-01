@@ -9,18 +9,15 @@ using Object = UnityEngine.Object;
 
 namespace SinmaiAlpha.Difficulty;
 
-// A compact, theme-relative rendering recipe, not a PSD loader.
+// Glyph metrics and edge widths for the game's level counters.
 internal static class LevelTextStyle
 {
     [Serializable] private sealed class Recipe
     {
-        public float displayScale = .85f;
-        public float displayOffsetX = -.06f;
-        public float displayOffsetY = -.04f;
         public float chineseBold = .65f, chineseOffsetX = -2;
         public float fontSize = 53.33333f, tracking = 10, gradientAngle = -52, gradientSplit = .49756f;
-        public float fillTintStart = .10f, fillTintEnd = .04f, strokeSize = 2, shadowSize = 4;
-        public float strokeBrightness = .57f, shadowBrightness = .87f, shadowSpread = .61f;
+        public float strokeSize = 1.25f, shadowSize = 2.5f;
+        public float shadowSpread = .30f;
     }
     private static Recipe recipe;
     private static Recipe Settings
@@ -37,10 +34,6 @@ internal static class LevelTextStyle
             recipe.shadowSpread = Mathf.Clamp01(recipe.shadowSpread); return recipe;
         }
     }
-    internal static float DisplayScale => Mathf.Clamp(Settings.displayScale, .25f, 1);
-    // Offset is a fraction of the native level region, so every UI scale follows it.
-    internal static float DisplayOffsetX => Mathf.Clamp(Settings.displayOffsetX, -.5f, .5f);
-    internal static float DisplayOffsetY => Mathf.Clamp(Settings.displayOffsetY, -.5f, .5f);
     private static TMP_FontAsset font, chineseFont, mixedFont;
     private static bool chineseFontChecked;
     private static Font systemHeiSource;
@@ -53,13 +46,15 @@ internal static class LevelTextStyle
         => source == systemHeiSource && source != null
             ? UnityEngine.TextCore.LowLevel.FontEngine.LoadFontFace(systemHeiPath)
             : UnityEngine.TextCore.LowLevel.FontEngine.LoadFontFace(source);
-    private static bool IsHan(uint code) => (code >= 0x3400 && code <= 0x4DBF) || (code >= 0x4E00 && code <= 0x9FFF) ||
-        (code >= 0xF900 && code <= 0xFAFF) || (code >= 0x20000 && code <= 0x323AF);
     private static TMP_FontAsset FontForText(TMP_FontAsset native, string text)
     {
-        var hasHan = false;
-        for (var i = 0; i < text.Length; i++) { var code = char.ConvertToUtf32(text, i); if (IsHan((uint)code)) hasHan = true; if (char.IsHighSurrogate(text[i])) i++; }
-        if (!hasHan) return native;
+        bool missing = false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (!native.characterLookupTable.ContainsKey((uint)char.ConvertToUtf32(text, i))) missing = true;
+            if (char.IsHighSurrogate(text[i])) i++;
+        }
+        if (!missing) return native;
         if (!chineseFontChecked)
         {
             chineseFontChecked = true;
@@ -73,8 +68,6 @@ internal static class LevelTextStyle
                 chineseFont.name = "Sinmai-Alpha SimHei";
                 mixedFont = Object.Instantiate(native);
                 mixedFont.name = "Sinmai-Alpha Rodin with SimHei";
-                // Own the list: never remove characters or add fallbacks to the game's shared font.
-                HarmonyLib.AccessTools.Field(typeof(TMP_FontAsset), "m_CharacterTable").SetValue(mixedFont, native.characterTable.Where(c => !IsHan(c.unicode)).ToList());
                 mixedFont.fallbackFontAssetTable = new List<TMP_FontAsset> { chineseFont };
                 mixedFont.ReadFontAssetDefinition();
             }
@@ -83,7 +76,31 @@ internal static class LevelTextStyle
         return mixedFont != null ? mixedFont : native;
     }
 
-    private static readonly Dictionary<string, Texture2D> Cache = new();
+    internal readonly struct Ink
+    {
+        internal readonly Color Top, Bottom, Outline, Rim;
+        private readonly Color solid, shoulder, light, tail;
+
+        internal Ink(Color top, Color bottom, Color outline, Color shoulder, Color rim, Color tail)
+        {
+            Top = top; Bottom = bottom; Outline = outline; Rim = rim;
+            solid = Premultiply(outline); this.shoulder = Premultiply(shoulder); light = Premultiply(rim); this.tail = Premultiply(tail);
+        }
+
+        internal static Color Premultiply(Color c) => new(c.r * c.a, c.g * c.a, c.b * c.a, c.a);
+
+        // Pixel centres on the native zero lie 0.5, 1.5, ... pixels outside its face.
+        // Interpolate covered RGB along with opacity so that the rim works on any card background.
+        internal Color Border(float d)
+        {
+            if (d <= 1.5f) return solid;
+            if (d <= 2.5f) return Color.LerpUnclamped(solid, shoulder, d - 1.5f);
+            if (d <= 3.5f) return Color.LerpUnclamped(shoulder, light, d - 2.5f);
+            if (d <= 4.5f) return Color.LerpUnclamped(light, tail, d - 3.5f);
+            return tail * Mathf.Clamp01(5.5f - d);
+        }
+    }
+    private static readonly Dictionary<(int, string, Ink), (Texture2D texture, float advance)> Cache = new();
     internal static TMP_FontAsset NativeFont()
     {
         if (font != null) return font;
@@ -95,27 +112,28 @@ internal static class LevelTextStyle
         return font;
     }
 
-    internal static Texture2D Get(string text, Color theme)
+    internal static Texture2D Get(string text, Ink ink, out float advance)
     {
-        if (text.Length > 512) throw new ArgumentException("LevelText is longer than 512 characters");
+        advance = 0;
         var native = NativeFont();
         if (native == null) return null;
         native = FontForText(native, text);
-        var key = native.GetInstanceID() + "|" + ColorUtility.ToHtmlStringRGB(theme) + "|" + text;
-        if (Cache.TryGetValue(key, out var result)) return result;
+        var key = (native.GetInstanceID(), text, ink);
+        if (Cache.TryGetValue(key, out var cached)) { advance = cached.advance; return cached.texture; }
         if (Cache.Count >= 128)
         {
             var inUse = ExtraDifficulty.LevelTexturesInUse();
-            foreach (var stale in Cache.Where(p => !inUse.Contains(p.Value)).ToArray())
-            { Cache.Remove(stale.Key); Object.Destroy(stale.Value); }
+            foreach (var stale in Cache.Where(p => !inUse.Contains(p.Value.texture)).ToArray())
+            { Cache.Remove(stale.Key); Object.Destroy(stale.Value.texture); }
         }
-        result = Render(text, theme, native);
-        if (result != null) Cache[key] = result;
+        var result = Render(text, ink, native, out advance);
+        if (result != null) Cache[key] = (result, advance);
         return result;
     }
 
-    private static Texture2D Render(string content, Color theme, TMP_FontAsset native)
+    private static Texture2D Render(string content, Ink ink, TMP_FontAsset native, out float advance)
     {
+        advance = 0;
         var go = new GameObject("Sinmai-Alpha level text baker", typeof(RectTransform));
         go.hideFlags = HideFlags.HideAndDontSave;
         var label = go.AddComponent<TextMeshPro>();
@@ -127,46 +145,58 @@ internal static class LevelTextStyle
             label.characterSpacing = Settings.tracking / 10; label.richText = false; label.enableWordWrapping = false;
             label.color = Color.white; label.alignment = TextAlignmentOptions.BottomLeft;
             label.rectTransform.sizeDelta = new Vector2(8192, 256);
-            label.text = content; label.ForceMeshUpdate();
+            // A native zero supplies the cap height and baseline for every following glyph.
+            var sample = "0" + content;
+            label.text = sample; label.ForceMeshUpdate();
             // Baking is immediate; the scratch mesh must never enter the scene render.
             label.GetComponent<MeshRenderer>().enabled = false;
             var info = label.textInfo;
-            if (info.characterCount == 0) return null;
-            var min = new Vector2(float.MaxValue, float.MaxValue);
-            var max = new Vector2(float.MinValue, float.MinValue);
-            for (var i = 0; i < info.characterCount; i++)
+            if (info.characterCount < 2) return null;
+            var zero = info.characterInfo[0];
+            var metrics = zero.textElement.glyph.metrics;
+            // Native 48x60 number cells have 44 px of fill and a baseline 7 px above the bottom.
+            float scale = 88f / (metrics.height * zero.scale);
+            float zeroBottom = zero.baseLine + (metrics.horizontalBearingY - metrics.height) * zero.scale;
+            float origin = info.characterInfo[1].origin;
+            float leftEdge = origin, rightEdge = info.characterInfo[info.characterCount - 1].xAdvance;
+            for (int i = 1; i < info.characterCount; i++)
             {
-                var c = info.characterInfo[i]; if (!c.isVisible) continue;
-                min = Vector2.Min(min, c.bottomLeft); max = Vector2.Max(max, c.topRight);
+                var c = info.characterInfo[i];
+                if (!c.isVisible) continue;
+                var gm = c.textElement.glyph.metrics;
+                float left = c.origin + gm.horizontalBearingX * c.scale;
+                leftEdge = Mathf.Min(leftEdge, left);
+                rightEdge = Mathf.Max(rightEdge, left + gm.width * c.scale);
             }
-            if (max.x <= min.x || max.y <= min.y) return null;
-            var pad = Mathf.CeilToInt(Settings.shadowSize * 2) + 4;
-            var scale = Mathf.Min(1, 1000f / (max.x - min.x));
-            var width = Mathf.CeilToInt((max.x - min.x) * scale) + pad * 2;
-            var height = Mathf.CeilToInt((max.y - min.y) * scale) + pad * 2;
-            var pixels = new Color32[width * height];
+            const int pad = 6;
+            advance = Mathf.Max(2, Mathf.CeilToInt((rightEdge - leftEdge) * scale) + 2 * pad) * .5f;
+            // The shipped style corresponds to the zero's 2 px solid stroke and 3.5 px outer fade.
+            float stroke = Settings.strokeSize * (2f / 1.25f);
+            float rimScale = (Settings.shadowSize - Settings.strokeSize) / 1.25f * (1 + Settings.shadowSpread - .30f);
+            int margin = Mathf.CeilToInt(stroke + 3.5f * rimScale) + 1;
+            int width = 2 * (Mathf.Max(1, Mathf.RoundToInt(advance)) + 2 * margin), height = 2 * (60 + 2 * margin);
+            var distances = new float[width * height];
+            for (int i = 0; i < distances.Length; i++) distances[i] = width + height;
             var shared = label.fontSharedMaterials;
             // Dynamic SimHei adds glyphs to its atlas between strings. Refresh just
             // those masks; native Rodin's static atlas remains cached.
             var dynamicTextures = new HashSet<Texture>();
-            for (var i = 0; i < info.characterCount; i++)
+            for (var i = 1; i < info.characterCount; i++)
                 if (info.characterInfo[i].isVisible && info.characterInfo[i].fontAsset == chineseFont)
                     dynamicTextures.Add(shared[info.characterInfo[i].materialReferenceIndex].mainTexture);
             foreach (var texture in dynamicTextures) Atlases.Remove(texture);
-            for (var i = 0; i < info.characterCount; i++)
+            for (var i = 1; i < info.characterCount; i++)
             {
                 var character = info.characterInfo[i]; if (!character.isVisible) continue;
-                if (character.textElement == null || character.textElement.unicode != char.ConvertToUtf32(content, character.index))
-                    throw new ArgumentException("Native font does not contain U+" + char.ConvertToUtf32(content, character.index).ToString("X"));
-                var isHan = IsHan(character.textElement.unicode);
+                if (character.textElement == null) continue;
+                var isHan = character.fontAsset == chineseFont;
                 var mesh = info.meshInfo[character.materialReferenceIndex]; var vi = character.vertexIndex;
                 var atlas = ReadAtlas(shared[character.materialReferenceIndex].mainTexture);
                 var bl = (Vector2)mesh.vertices[vi]; var tr = (Vector2)mesh.vertices[vi + 2];
                 var uv0 = mesh.uvs0[vi]; var uv1 = mesh.uvs0[vi + 2];
-                var left = pad + (bl.x - min.x) * scale; var bottom = pad + (bl.y - min.y) * scale;
-                var right = pad + (tr.x - min.x) * scale; var top = pad + (tr.y - min.y) * scale;
-                // Shift the glyph inside the existing image bounds: mixed text's
-                // digits and the level counter's overall fit must not move.
+                var left = 2 * margin + pad + (bl.x - leftEdge) * scale; var bottom = 2 * margin + 14 + (bl.y - zeroBottom) * scale;
+                var right = 2 * margin + pad + (tr.x - leftEdge) * scale; var top = 2 * margin + 14 + (tr.y - zeroBottom) * scale;
+                // Keep the fallback font on the same baseline as native Rodin.
                 if (isHan) { var shift = Mathf.Clamp(Settings.chineseOffsetX, -3, 3) * 2 * scale; left += shift; right += shift; }
                 if (right <= left || top <= bottom) continue;
                 var du = (uv1.x - uv0.x) / (right - left); var dv = (uv1.y - uv0.y) / (top - bottom);
@@ -177,18 +207,20 @@ internal static class LevelTextStyle
                     var distance = atlas.Sample(u, v);
                     var dx = Mathf.Abs(atlas.Sample(u + du * .5f, v) - atlas.Sample(u - du * .5f, v));
                     var dy = Mathf.Abs(atlas.Sample(u, v + dv * .5f) - atlas.Sample(u, v - dv * .5f));
-                    var aa = Mathf.Max(.002f, (dx + dy) * .5f);
-                    // Thicken only Han strokes in reference pixels, leaving Latin
-                    // glyphs and the shared outline/shadow recipe unchanged.
-                    var threshold = .5f - (isHan ? Mathf.Clamp(Settings.chineseBold, 0, 2) * 2 * scale * Mathf.Sqrt(dx * dx + dy * dy) : 0);
-                    var coverage = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(threshold - aa, threshold + aa, distance));
-                    var index = y * width + x;
-                    pixels[index] = new Color(1, 1, 1, Mathf.Max(pixels[index].a / 255f, coverage));
+                    // Convert the font atlas's signed distance to pixels at this size. Only trust it near the contour.
+                    var d = (.5f - distance) / Mathf.Max(.0001f, Mathf.Sqrt(dx * dx + dy * dy));
+                    if (isHan) d -= Mathf.Clamp(Settings.chineseBold, 0, 2) * 2 * scale;
+                    if (d <= 1.5f)
+                    {
+                        var iPixel = y * width + x;
+                        distances[iPixel] = Mathf.Min(distances[iPixel], Mathf.Max(-2, d));
+                    }
                 }
             }
-            if (!pixels.Any(p => p.a > 32)) return null;
-            var styled = Style(pixels, width, height, theme, scale);
-            var output = new Texture2D(width, height, TextureFormat.RGBA32, false) { name = "Sinmai-Alpha level " + content, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            if (!distances.Any(d => d < 0)) return null;
+            ExtendDistances(distances, width, height);
+            var styled = Style(distances, width, height, margin, stroke, rimScale, ink);
+            var output = new Texture2D(width / 2, height / 2, TextureFormat.RGBA32, false) { name = "Sinmai-Alpha level " + content, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             output.SetPixels32(styled); output.Apply(false, true); return output;
         }
         finally
@@ -226,44 +258,56 @@ internal static class LevelTextStyle
         finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt); if (copy != null) Object.Destroy(copy); }
     }
 
-    internal static Color32[] Style(Color32[] source, int width, int height, Color theme, float scale)
+    // Extend the measured contour through the atlas padding and holes, in supersample pixels.
+    private static void ExtendDistances(float[] field, int width, int height)
     {
-        var result = new Color32[source.Length];
-        // Relative colors work for every theme; the PSD's orange is not baked in.
-        var stroke = Color.Lerp(Color.black, theme, Settings.strokeBrightness);
-        var shadow = Color.Lerp(Color.black, theme, Settings.shadowBrightness);
-        var fillStart = Color.Lerp(Color.white, theme, Settings.fillTintStart);
-        var fillEnd = Color.Lerp(Color.white, theme, Settings.fillTintEnd);
-        var radius = Mathf.Max(1, Mathf.CeilToInt(Settings.shadowSize * 2 * scale));
-        var outline = Settings.strokeSize * 2 * scale;
-        var offsets = new List<Vector4>();
-        for (var dy = -radius; dy <= radius; dy++) for (var dx = -radius; dx <= radius; dx++)
+        for (int step = 1; step >= -1; step -= 2)
         {
-            var distance = Mathf.Sqrt(dx * dx + dy * dy); if (distance > radius) continue;
-            offsets.Add(new Vector4(dx, dy, Mathf.Clamp01(outline + .5f - distance),
-                Mathf.Clamp01((radius + .5f - distance) / Mathf.Max(1, radius * (1 - Settings.shadowSpread)))));
-        }
-        var gx = Mathf.Cos(Settings.gradientAngle * Mathf.Deg2Rad); var gy = Mathf.Sin(Settings.gradientAngle * Mathf.Deg2Rad);
-        for (var y = 0; y < height; y++) for (var x = 0; x < width; x++)
-        {
-            var a = source[y * width + x].a / 255f;
-            var outer = 0f; var haze = 0f;
-            if (a < 1) foreach (var offset in offsets)
+            int xStart = step == 1 ? 1 : width - 2, yStart = step == 1 ? 1 : height - 2;
+            for (int y = yStart; y > 0 && y < height - 1; y += step)
+            for (int x = xStart; x > 0 && x < width - 1; x += step)
             {
-                var xx = x + (int)offset.x; var yy = y + (int)offset.y;
-                if (xx < 0 || xx >= width || yy < 0 || yy >= height) continue;
-                var v = source[yy * width + xx].a / 255f;
-                outer = Mathf.Max(outer, v * offset.z); haze = Mathf.Max(haze, v * offset.w);
+                int i = y * width + x;
+                if (field[i] <= 1.5f) continue;
+                int row = i - step * width;
+                float axial = 1 + Mathf.Min(field[i - step], field[row]);
+                float diagonal = 1.414214f + Mathf.Min(field[row - 1], field[row + 1]);
+                field[i] = Mathf.Min(field[i], Mathf.Min(axial, diagonal));
             }
-            // -52 degree linear gradient, with the PSD's hard stop near 50%.
-            var projection = x * gx + y * gy;
-            var t = (projection - Mathf.Min(0, gx * (width - 1)) - Mathf.Min(0, gy * (height - 1))) /
-                Mathf.Max(.001f, Mathf.Abs(gx) * (width - 1) + Mathf.Abs(gy) * (height - 1));
-            var fill = t < Settings.gradientSplit ? Color.white : Color.Lerp(fillStart, fillEnd, (t - Settings.gradientSplit) / (1 - Settings.gradientSplit));
-            var alpha = a + outer * (1 - a) + haze * (1 - outer) * (1 - a);
-            var rgb = fill * a + stroke * (outer * (1 - a)) + shadow * (haze * (1 - outer) * (1 - a));
-            if (alpha > 0) rgb /= alpha;
-            rgb.a = alpha; result[y * width + x] = rgb;
+        }
+    }
+
+    private static Color32[] Style(float[] field, int width, int height, int margin, float stroke, float rimScale, Ink ink)
+    {
+        int w = width / 2, h = height / 2;
+        var result = new Color32[w * h];
+        var gx = Mathf.Cos(Settings.gradientAngle * Mathf.Deg2Rad); var gy = Mathf.Sin(Settings.gradientAngle * Mathf.Deg2Rad);
+        float spanX = gx * (w - 2 * margin - 1), spanY = gy * (h - 2 * margin - 1);
+        float split = Mathf.Min(0, spanX) + Mathf.Min(0, spanY) + Settings.gradientSplit * (Mathf.Abs(spanX) + Mathf.Abs(spanY));
+        var clear = ink.Rim; clear.a = 0;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        {
+            // Sample distance at the final texel centre. The number sprite already includes antialiasing.
+            int i = 2 * (y * width + x);
+            float d = (field[i] + field[i + 1] + field[i + width] + field[i + width + 1]) / 8;
+            Color face = (x - margin) * gx + (y - margin) * gy < split ? ink.Top : ink.Bottom;
+            Color pixel = face;
+            if (d > -.5f)
+            {
+                Color border;
+                if (rimScale <= 0)
+                    border = ink.Border(0) * Mathf.Clamp01(stroke + .5f - Mathf.Max(.5f, d));
+                else
+                {
+                    float reference = d < stroke && stroke > 0 ? 2 * d / stroke : 2 + (d - stroke) / rimScale;
+                    border = ink.Border(reference);
+                }
+                pixel = Color.Lerp(border, Ink.Premultiply(face), Mathf.Clamp01(.5f - d));
+                float alpha = pixel.a;
+                pixel = alpha > 0 ? pixel / alpha : clear;
+                pixel.a = alpha;
+            }
+            result[y * w + x] = pixel;
         }
         return result;
     }

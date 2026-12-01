@@ -27,7 +27,7 @@ public static partial class ExtraDifficulty
         [HarmonyPrefix] public static void Prefix(DifficultySelectSequence __instance)
         {
             var process = Processing(__instance); int player = Player(__instance);
-            int mask = SongMask(process.GetMusic(0));
+            int mask = SelectionMask(process, 0, process.GetMusic(0));
             if (mask < 0) return;
             int resolved = DifficultyAvailability.Resolve(mask, (int)process.CurrentDifficulty[player]);
             if (resolved >= 0) process.CurrentDifficulty[player] = (MusicDifficultyID)resolved;
@@ -39,14 +39,51 @@ public static partial class ExtraDifficulty
     [HarmonyPatch(typeof(DifficultySelectSequence), "CheckButton")]
     public static class AvailableSelectionButtonsPatch
     {
-        [HarmonyPostfix] public static void Postfix(DifficultySelectSequence __instance, MusicSelectMonitor __0)
+        // Intercept the arrow decision before the animator receives an In trigger. Issuing
+        // Out in a postfix can be ignored while the animator still reports the Disabled state.
+        [HarmonyTranspiler]
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
         {
-            var process = Processing(__instance);
-            int mask = SongMask(process.GetMusic(0));
-            if (mask < 0) return;
-            int difficulty = process.IsLevelTab() ? (int)Field<MusicDifficultyID>(__instance, "difficultyIndex") : (int)process.CurrentDifficulty[Player(__instance)];
-            __0.SetVisibleButton(DifficultyAvailability.Next(mask, difficulty, -1) >= 0, InputManager.ButtonSetting.Button06);
-            __0.SetVisibleButton(DifficultyAvailability.Next(mask, difficulty, 1) >= 0, InputManager.ButtonSetting.Button03);
+            var setButton = AccessTools.Method(typeof(MusicSelectMonitor), nameof(MusicSelectMonitor.SetVisibleButton));
+            var setLed = AccessTools.Method(typeof(Mecha.Bd15070_4IF), nameof(Mecha.Bd15070_4IF.SetColor), new[] { typeof(byte), typeof(Color32) });
+            foreach (var instruction in instructions)
+            {
+                var replacement = instruction.Calls(setButton) ? nameof(SetButton) : instruction.Calls(setLed) ? nameof(SetLed) : null;
+                if (replacement == null) { yield return instruction; continue; }
+                var sequence = new CodeInstruction(OpCodes.Ldarg_0);
+                sequence.labels.AddRange(instruction.labels);
+                instruction.labels.Clear();
+                yield return sequence;
+                instruction.opcode = OpCodes.Call;
+                instruction.operand = AccessTools.Method(typeof(AvailableSelectionButtonsPatch), replacement);
+                yield return instruction;
+            }
+        }
+
+        // A null result leaves the native buttons (including confirm) and LED requests alone.
+        private static int? Target(DifficultySelectSequence sequence, InputManager.ButtonSetting button)
+        {
+            if (button != InputManager.ButtonSetting.Button06 && button != InputManager.ButtonSetting.Button03) return null;
+            var process = Processing(sequence);
+            int mask = SelectionMask(process, 0, process.GetMusic(0));
+            if (mask < 0) return null;
+            int selected = process.DifficultySelectIndex[Player(sequence)];
+            int current = DifficultyAvailability.Resolve(mask, selected >= 0 ? selected : (int)process.CurrentDifficulty[Player(sequence)]);
+            return DifficultyAvailability.Next(mask, current, button == InputManager.ButtonSetting.Button06 ? -1 : 1);
+        }
+
+        private static void SetButton(MusicSelectMonitor monitor, bool visible, InputManager.ButtonSetting button, DifficultySelectSequence sequence)
+        {
+            var target = Target(sequence, button);
+            if (!target.HasValue) { monitor.SetVisibleButton(visible, button); return; }
+            Field<ButtonSelectController>(monitor, "_buttonController").SetVisibleImmediate(target.Value >= 0, (int)button);
+        }
+
+        private static void SetLed(Mecha.Bd15070_4IF board, byte index, Color32 color, DifficultySelectSequence sequence)
+        {
+            var target = Target(sequence, (InputManager.ButtonSetting)index);
+            if (target.HasValue) color = target.Value < 0 ? Color.black : DifficultyContoroller.GetButtonLEDColor(target.Value);
+            board.SetColor(index, color);
         }
     }
 
@@ -57,7 +94,7 @@ public static partial class ExtraDifficulty
         {
             var process = Field<IMusicSelectProcess>(__instance, "SelectProcess");
             Windows.Remove(__instance);
-            int mask = SongMask(process.GetMusic(0));
+            int mask = SelectionMask(process, 0, process.GetMusic(0));
             if (mask < 0) return true;
             var available = Enumerable.Range(0, DifficultyAvailability.Count).Where(d => (mask & (1 << d)) != 0).ToArray();
             __instance.RemoveAll();

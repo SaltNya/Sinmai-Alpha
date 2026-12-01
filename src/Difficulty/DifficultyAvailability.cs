@@ -51,12 +51,13 @@ public static partial class ExtraDifficulty
     private static int Player(object sequence) => Field<int>(sequence, "PlayerIndex");
 
     private static int SongMask(MusicSelectProcess.MusicSelectData row) =>
-        row?.MusicData != null && IsOrdinarySong(row.MusicData.name.id)
+        row?.MusicData != null && IsOrdinarySong(row.MusicData.name.id) && SongDifficultyFilter.IsEnabled(row.MusicData)
             ? DifficultyAvailability.Mask(row.ScoreData ?? (IList<ChartNotes>)row.MusicData.notesData) : -1;
 
     private static int SequenceNext(int current, int direction, object sequence)
     {
-        int mask = SongMask(Processing(sequence).GetMusic(0));
+        var process = Processing(sequence);
+        int mask = SelectionMask(process, 0, process.GetMusic(0));
         if (mask < 0) return current + direction;
         int next = DifficultyAvailability.Next(mask, DifficultyAvailability.Resolve(mask, current), direction);
         // Preserve native upper/lower-bound checks and all ghost/ranking side effects.
@@ -119,7 +120,7 @@ public static partial class ExtraDifficulty
             if (catalogue == null || (uint)category >= (uint)catalogue.Count || catalogue[category] == null ||
                 catalogue[category].Count == 0) return;
             int offset = __args.Length > 1 ? (int)__args[1] : 0;
-            int mask = SongMask(__instance.GetMusic(offset));
+            int mask = SelectionMask(__instance, offset, __instance.GetMusic(offset));
             int resolved = mask < 0 ? -1 : DifficultyAvailability.Resolve(mask, __result);
             if (resolved >= 0) __result = resolved;
         }
@@ -132,9 +133,10 @@ public static partial class ExtraDifficulty
         public static void Prefix(MusicSelectChainList __instance, int __1, ref int __3)
         {
             var process = Field<IMusicSelectProcess>(__instance, "SelectProcess");
-            int mask = SongMask(process.GetMusic(__1));
+            int mask = SelectionMask(process, __1, process.GetMusic(__1));
+            if (mask < 0) return;
             int requested = __3 >= 0 ? __3 : process.GetDifficulty(Field<int>(__instance, "MonitorIndex"), __1);
-            int resolved = mask < 0 ? -1 : DifficultyAvailability.Resolve(mask, requested);
+            int resolved = DifficultyAvailability.Resolve(mask, requested);
             if (resolved >= 0) __3 = resolved;
         }
     }

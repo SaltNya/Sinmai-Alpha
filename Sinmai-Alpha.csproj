@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
- <PropertyGroup><TargetFramework>net472</TargetFramework><LangVersion>12</LangVersion><AssemblyName>Sinmai-Alpha</AssemblyName><RootNamespace>SinmaiAlpha</RootNamespace><Version>0.2.1</Version><GenerateAssemblyInfo>true</GenerateAssemblyInfo><AllowUnsafeBlocks>true</AllowUnsafeBlocks><EnableDefaultItems>false</EnableDefaultItems><EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems><NuGetAudit>false</NuGetAudit><OutputPath>bin/$(Configuration)/</OutputPath><Authors>SaltNya; AquaMai contributors</Authors></PropertyGroup>
+ <PropertyGroup><TargetFramework>net472</TargetFramework><LangVersion>12</LangVersion><AssemblyName>Sinmai-Alpha</AssemblyName><RootNamespace>SinmaiAlpha</RootNamespace><Version>0.3.0</Version><GenerateAssemblyInfo>true</GenerateAssemblyInfo><AllowUnsafeBlocks>true</AllowUnsafeBlocks><EnableDefaultItems>false</EnableDefaultItems><EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems><NuGetAudit>false</NuGetAudit><OutputPath>bin/$(Configuration)/</OutputPath><Authors>SaltNya; AquaMai contributors</Authors></PropertyGroup>
  <ItemGroup>
    <Compile Include="src/**/*.cs" />
    <ProjectReference Include="SimaiReader/SimaiReader.csproj" />

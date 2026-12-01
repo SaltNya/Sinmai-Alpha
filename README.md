@@ -35,8 +35,29 @@ GIF 和视频播完从头循环，视频静音；同一文件的大图与缩略�
 
 ### 难度和模式和等级外观
 
+启用配置项 `ExtraDifficulty` 后，可在单曲的 `Music.xml` 中设置仅显示已启用难度。将下列节点放在 `<MusicData>` 直属层级，与 `<notesData>` 同级。已有同级 `<X-SinmaiAlpha>` 时，把开关加在其中。
+
+```xml
+<X-SinmaiAlpha>
+  <OnlyEnabledDifficulties>true</OnlyEnabledDifficulties>
+</X-SinmaiAlpha>
+```
+
+普通乐曲开启后，选曲卡片和左右按钮跟随各难度的 `isEnable`。仅一个难度时隐藏两个箭头。设为 `false` 或省略时使用游戏默认的难度列表。修改后重启游戏以重新读取乐曲目录。
+
+自定义分类的宴会场背景由 `MusicGenre.xml` 控制。在 `<MusicGenreData>` 下添加以下节点。`true` 显示宴会场主题，`false` 使用普通主题，省略时跟随游戏原有的分类名规则。
+
+```xml
+<X-SinmaiAlpha>
+  <UtageTheme>true</UtageTheme>
+</X-SinmaiAlpha>
+```
+
+在每首歌 `Music.xml` 的 `<MusicData>/<X-SinmaiAlpha>` 中加入 `<UtageDifficulty>3</UtageDifficulty>` 即可指定 Master。0 至 4 依次对应 Basic、Advanced、Expert、Master、Re:MASTER。进入已标记的分类时只展示这一张谱，游玩和成绩使用该难度。可填写歌曲原有的 `utageKanjiName` 和 `comment`，分别用作宴会标识和说明。其他分类沿用歌曲原有选谱方式。未指定或指定难度未启用时，使用正常选谱流程。
+
+
 - 难度：
-  
+
 在 `Music.xml` 的 `MusicData/notesData` 中，找到目标谱面 `file/path` 所属的 `Notes`，加入以下节点：
 ```xml
 <X-SinmaiAlpha>
@@ -66,7 +87,7 @@ GIF 和视频播完从头循环，视频静音；同一文件的大图与缩略�
 
 
 - 模式：
-  
+
 Alpha 模式通过 MA2 文件头中的标签启用：
 
 `// SINMAI_ALPHA_MODE	Alpha`
@@ -84,7 +105,7 @@ SINMAI_ALPHA_MODE 与 Alpha 之间必须使用 Tab 制表符。手动添加时�
 
 
 - 自定义等级文字：
-  
+
 可将原本的数字等级显示替换为自定义文字。在该谱面的 `X-SinmaiAlpha` 中设置 `CustomLevelText` 为 `true`，`LevelText` 为所需文字（如 `∞` 或 `LV15+`）。关闭时将 `CustomLevelText` 设为 `false`。文字中的 `&`、`<` 需要按 XML 规则转义，MCM 保存时会自动处理。
 
 ### 允许 Hold 夹 Tap
@@ -153,3 +174,22 @@ SINMAI_ALPHA_MODE 与 Alpha 之间必须使用 Tab 制表符。手动添加时�
 
 离线回归：`tests/NoiseRasterParity/run.ps1` 检查真实生产方法与旧电脑版的像素结果、缓存失效和双玩家隔离；`dotnet run --project tests/NoiseWarningDilation/NoiseWarningDilation.csproj -c Release` 检查预警扩展。前者需要 Python 3，两者需要 .NET 10 SDK。
 这些检查不替代 Unity/Mono、显卡或玩家机台的整曲帧率测试。
+
+### 直接读取 Simai 源谱
+
+在 MCM 的谱面导入菜单选择「直读 maidata.txt（Sinmai-Alpha）」。多个难度共用乐曲目录中的一份 `maidata.txt`。手动配置时，在该难度原有的 `MusicData/notesData/Notes` 下设置如下两个子元素，保留定数、启用状态和其他已有字段。
+
+```xml
+<file><path>017032_03.simai</path></file>
+<X-SinmaiAlpha>
+  <Simai file="maidata.txt" inote="5" />
+</X-SinmaiAlpha>
+```
+
+每个难度使用独立的 `.simai` 文件名作为标识，无需创建这个文件。`inote="5"` 对应 `&inote_5`。已有 `X-SinmaiAlpha` 时，把 `Simai` 加入现有节点。使用原音频时，谱面默认采用 `&first`。音频经过裁切或补白时，可用 `offsetSeconds` 指定与处理后音频匹配的首段偏移，MCM 会自动填写。
+
+启用 `ChartFeatures` 后，选曲时读取 `Music.xml`，检查源文件和所选 `&inote_N` 是否存在。进曲后，游戏进程内的 `SinmaiAlpha.Simai.dll` 直接解析文本，Sinmai-Alpha 用解析结果创建 `NoteData`、滑条和演出时间轴。MA2 记录、外部程序和音符 XML 均不参与。安装时一并复制发布包的 `UserLibs`。双人宴会场暂只支持原有导入方式。
+
+直读支持 MajdataAlpha v0.6.2 的音符渐变。比如 `<COLORV*(FF0000,00BBFF,8:1,linear)>` 从指令位置开始变色，`<COLOR*(FF0000,00BBFF,8:1,linear)>` 从各音符出现时开始。可用 `<ALPHAV*tapline=0.5>` 单独调整辅助线。每条独立音符流使用自己的演出设置。
+
+从源码构建时，将[配套的 MuConvert-Alpha 源码](https://github.com/SaltNya/MuConvert-Alpha/tree/5f61da068684c3e8c4a2198c4cabbdca05d08221)放在本仓库旁，或给 `build.ps1` 传入 `-SimaiSource` 指定其源码目录。游戏包只带兼容 Mono 的 Simai 语法库及运行依赖。

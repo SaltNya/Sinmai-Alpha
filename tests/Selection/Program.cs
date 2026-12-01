@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using System.Xml;
 using System.Reflection;
 using HarmonyLib;
 using Manager;
@@ -16,10 +18,12 @@ internal static partial class Program
     private static void Check(bool condition, string message)
     { checks++; if (!condition) throw new InvalidOperationException(message); }
     private static void Set(object owner, string name, object value) => AccessTools.Field(owner.GetType(), name).SetValue(owner, value);
+    private static string enabledFolder;
     private static Manager.MaiStudio.MusicData Music(int id, params int[] enabled)
     {
         var source = new SerializedMusic(); source.name.id = id;
         for (int i = 0; i < 5; i++) source.notesData.Add(new SerializedNotes { isEnable = enabled.Contains(i), level = i + 7 });
+        source.AddPath(enabledFolder + Path.DirectorySeparatorChar);
         var music = new Manager.MaiStudio.MusicData(); music.Init(source); return music;
     }
     private static int Audit(System.Type type)
@@ -88,10 +92,20 @@ internal static partial class Program
     }
     private static int Main()
     {
+        var registration = new HarmonyLib.Harmony("SinmaiAlpha.Tests.SelectionMetadata");
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "AlphaSelection-" + Guid.NewGuid().ToString("N"))).FullName;
         try
         {
+            registration.PatchAll(typeof(AlphaRights.XmlPatch));
+            registration.PatchAll(typeof(ExtraDifficulty.SongFilterPathPatch));
+            registration.PatchAll(typeof(AlphaRights.MusicPatch));
+            enabledFolder = Path.Combine(folder, "enabled");
+            Directory.CreateDirectory(enabledFolder);
+            string metadata = Path.Combine(enabledFolder, "Music.xml");
+            File.WriteAllText(metadata, "<MusicData><X-SinmaiAlpha><OnlyEnabledDifficulties>true</OnlyEnabledDifficulties></X-SinmaiAlpha></MusicData>");
+            new XmlDocument().Load(metadata);
             int audited = typeof(ExtraDifficulty).GetNestedTypes(BindingFlags.Public)
-                .Where(t => t.Name.StartsWith("Available", StringComparison.Ordinal) && t.GetCustomAttributes(typeof(HarmonyPatch), false).Any()).Sum(Audit);
+                .Where(t => (t.Name.StartsWith("Available", StringComparison.Ordinal) || t.Name.StartsWith("Themed", StringComparison.Ordinal)) && t.GetCustomAttributes(typeof(HarmonyPatch), false).Any()).Sum(Audit);
             AvailabilityChecks();
             SelectionStartupChecks();
             SelectionSoundChecks();
@@ -100,5 +114,6 @@ internal static partial class Program
             return 0;
         }
         catch (Exception error) { System.Console.Error.WriteLine(error); return 1; }
+        finally { registration.UnpatchSelf(); Directory.Delete(folder, true); }
     }
 }

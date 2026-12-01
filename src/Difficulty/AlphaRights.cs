@@ -34,15 +34,24 @@ public static class AlphaRights
     {
         [HarmonyPostfix] public static void Postfix(XmlDocument __instance, string filename)
         {
-            if (Path.GetFileName(filename).Equals("Music.xml", StringComparison.OrdinalIgnoreCase) && !ChartFeatureGate.IsA000(filename)) Normalize(__instance);
+            var name = Path.GetFileName(filename);
+            if (string.Equals(name, "MusicGenre.xml", StringComparison.OrdinalIgnoreCase))
+            {
+                SongDifficultyFilter.Read(__instance, filename);
+                return;
+            }
+            if (!string.Equals(name, "Music.xml", StringComparison.OrdinalIgnoreCase)) return;
+            SongDifficultyFilter.Read(__instance, filename);
+            if (!ChartFeatureGate.IsA000(filename)) Normalize(__instance);
         }
     }
 
     [HarmonyPatch(typeof(Manager.MaiStudio.MusicData), "Init")]
     public static class MusicPatch
     {
-        [HarmonyPostfix] public static void Postfix(Manager.MaiStudio.MusicData __instance)
+        [HarmonyPostfix] public static void Postfix(Manager.MaiStudio.MusicData __instance, Manager.MaiStudio.Serialize.MusicData __0)
         {
+            SongDifficultyFilter.CopyTo(__instance, __0);
             if (__instance.rightsInfoName?.id != TextId) return;
             var value = __instance.rightsInfoName.str ?? "";
             AccessTools.PropertySetter(typeof(Manager.MaiStudio.MusicData), "rightFile").Invoke(__instance,

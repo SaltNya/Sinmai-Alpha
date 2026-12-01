@@ -70,8 +70,7 @@ public static partial class ExtraDifficulty
             MelonLogger.Warning("[ExtraDifficulty] Cannot detect upper-frame layout, using current textures: " + error.Message);
         }
     }
-    private static bool HasMarker(string chartPath) => MarkerTheme(chartPath) != Theme.None;
-    private static Theme MarkerTheme(string chartPath, int difficulty = Master)
+    private static Theme MarkerTheme(string chartPath, int difficulty)
     {
         if (string.IsNullOrWhiteSpace(chartPath)) return Theme.None;
         try
@@ -97,7 +96,6 @@ public static partial class ExtraDifficulty
         catch (IOException error) { MelonLogger.Warning("[ExtraDifficulty] Marker read failed: " + error.Message); return Theme.None; }
         catch (UnauthorizedAccessException error) { MelonLogger.Warning("[ExtraDifficulty] Marker read failed: " + error.Message); return Theme.None; }
     }
-    private static bool IsTagged(MusicIdentity identity, int difficulty) => ThemeFor(identity, difficulty) != Theme.None;
     private static Theme ThemeFor(MusicIdentity identity, int difficulty)
     {
         if (!Settings.Current.ExtraDifficulty || !taggedMasterSkin || identity == null || identity.Utage || difficulty < 0 || difficulty > 4 || identity.Id <= 0 || identity.Id >= 100000) return Theme.None;
@@ -186,7 +184,8 @@ public static partial class ExtraDifficulty
     private static Sprite[] NativeSheet(int difficulty, bool utage = false)
     {
         if (utage) return CommonPrefab.GetUtageMusicLevelSprites();
-        var table = Field<MusicDifficultySheet>(typeof(CommonPrefab), "_musicLevelSheetTable");
+        CommonPrefab.CreatePrefab();
+        var table = Traverse.Create(typeof(CommonPrefab)).Field("_musicLevelSheetTable").GetValue<MusicDifficultySheet>();
         if (table?.MusicLevelSprites == null || difficulty < 0 || difficulty >= table.MusicLevelSprites.Count) return null;
         return table.MusicLevelSprites[difficulty].Sheet;
     }
@@ -322,20 +321,21 @@ public static partial class ExtraDifficulty
     }
     private static void PrepareNumbers(object owner, int difficulty, bool utage, Theme theme)
     {
-        BindLevelText(owner, difficulty, utage, theme);
         var sheet = NumberSheet(theme) ?? NativeSheet(difficulty, utage);
-        if (sheet == null) return;
+        var art = GetLevelArt(owner, difficulty, utage, theme, sheet);
         foreach (var name in new[] { "_digitLevel", "_doubleDigitLevel", "_difficultySingle", "_difficultyDouble", "_singleLevel", "_doubleLevel" })
         {
             var counter = Field<SpriteCounter>(owner, name);
             if (counter == null) continue;
+            SetLevelLabel(counter, art, art?.HasCornerQuestion == true ? QuestionMarker(owner, name) : null);
+            if (sheet == null) continue;
             counter.SetSpriteSheet(sheet);
             // SetAllDirty does not recompute SpriteCounter's stored UVs.
             var text = Field<string>(counter, "mainText");
             if (text != null) counter.ChangeText(text);
         }
         var image = Field<Image>(owner, "_levelTextImage");
-        if (image != null && sheet.Length > 14) image.sprite = sheet[14];
+        if (image != null && sheet?.Length > 14) image.sprite = sheet[14];
     }
     private static void Scan(MonitorBase monitor)
         => ScanImages(monitor);
@@ -403,7 +403,9 @@ public static partial class ExtraDifficulty
             Register(__0, identity);
             var process = Field<IMusicSelectProcess>(__instance, "SelectProcess");
             var data = process?.GetCombineMusic(__1);
-            identity.Id = data == null ? -1 : data.GetID(process.ScoreType); identity.Utage = identity.Id >= 100000;
+            identity.Id = data == null ? -1 : data.GetID(process.ScoreType);
+            identity.Utage = identity.Id >= 100000 || data != null && SongDifficultyFilter.HasGenreThemes && __3 >= 0 &&
+                BanquetSlot(process, __1, data.musicSelectData[(int)process.ScoreType]) == __3;
             Register(__0, identity);
         }
     }

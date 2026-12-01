@@ -30,7 +30,7 @@ public static partial class ExtraDifficulty
         var monitor = controller.GetComponentsInParent<MusicSelectMonitor>(true).FirstOrDefault();
         var process = monitor == null ? null : Field<IMusicSelectProcess>(monitor, "_musicSelect");
         if (process == null || drawingSong == 0 && process.IsGenreSeq(Field<int>(controller, "_playerIndex"))) return -1;
-        return SongMask(process.GetMusic(0));
+        return SelectionMask(process, 0, process.GetMusic(0));
     }
 
     [HarmonyPatch(typeof(MusicSelectMonitor), "OnStartMusicSelect")]
