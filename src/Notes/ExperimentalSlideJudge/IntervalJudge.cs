@@ -117,7 +117,7 @@ public static class IntervalJudge
         // Geometry policy experiment: an outer sharp turn protects the middle
         // visit of an adjoining three-visit straight leg. No v/V type/template
         // lookup. This can be compared with native NextCheck without replacing
-        // the verified production NativeVSlide compatibility rule.
+        // the verified production native-table compatibility rule.
         foreach (var join in path.Joins.Where(j => j.StraightLegs && j.TurnDegrees >= 30 && j.Position.Magnitude > 360))
         {
             ProtectLeg(join.Before, join.Distance);

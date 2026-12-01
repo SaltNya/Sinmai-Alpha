@@ -25,7 +25,7 @@ internal static class RuntimeCache
     private static readonly HashSet<string> Reported = new();
 
     private static bool Eligible(CustomSlideNoteData note, SlideTable table) => table != null && !note.IsFan &&
-        !table.UsesNativeVTable && (note.child == null || note.child.Count == 0) &&
+        !table.UsesNativeTable && (note.child == null || note.child.Count == 0) &&
         (ReferenceEquals(note.type, null) || note.type.getEnum() != NotesTypeID.Def.ConnectSlide);
 
     internal static void Forget(CustomSlideNoteData note) => notes.Remove(note);

@@ -36,9 +36,9 @@ public sealed class SlideTable
     public float Length { get; }
     public SlideType EndType { get; }
     public int? TargetNote { get; }
-    public bool UsesNativeVTable { get; }
+    public bool UsesNativeTable { get; }
 
-    private SlideTable(SlideDefinition definition, OptionMirrorID mirror, Frame[] frames, SlideType? nativeVType)
+    private SlideTable(SlideDefinition definition, OptionMirrorID mirror, Frame[] frames, SlideType? nativeType)
     {
         JudgeProfile = definition.JudgeProfile;
         TouchAppearance = definition.TouchAppearance;
@@ -49,8 +49,8 @@ public sealed class SlideTable
         // samples can be collected after compilation, as before the refactor.
         TouchGeometry = definition.TouchSamples ? path : null;
         Length = (float)path.GetPathLength();
-        UsesNativeVTable = nativeVType.HasValue;
-        EndType = nativeVType ?? (definition.IsFan ? SlideType.Slide_Fan : UnifiedGeometry.GetEndType(path, mirror));
+        UsesNativeTable = nativeType.HasValue;
+        EndType = nativeType ?? (definition.IsFan ? SlideType.Slide_Fan : UnifiedGeometry.GetEndType(path, mirror));
         if (definition.IsFan)
         {
             var ring = definition.FanEndD ? 18 : 0;
@@ -63,18 +63,15 @@ public sealed class SlideTable
         var laneCount = definition.Paths.Count;
         var arrows = new List<SlideDataBuilder.ArrowData>[laneCount];
         var hits = new List<SlideDataBuilder.HitAreaData>[laneCount];
-        SlideType? nativeVType = null;
+        var nativeType = NativeSlide.TryGetTables(definition, mirror, hits);
         for (var lane = 0; lane < laneCount; lane++)
         {
-            var path = definition.Paths[lane];
+            // FanLane indexes physical left/center/right after mirroring.
+            int sourceLane = nativeType == SlideType.Slide_Fan && mirror is (OptionMirrorID.LR or OptionMirrorID.UD)
+                ? laneCount - 1 - lane : lane;
+            var path = definition.Paths[sourceLane];
             arrows[lane] = SlideDataBuilder.BuildArrowData(path, definition.TouchSamples);
-            if (!definition.IsFan && definition.JudgeProfile == SlideJudgeProfile.StandardAbc &&
-                NativeVSlide.TryBuild(path, mirror, out var vType, out var vHits))
-            {
-                hits[lane] = vHits;
-                nativeVType = vType;
-            }
-            else hits[lane] = SlideDataBuilder.BuildHitAreas(path, definition.JudgeProfile);
+            if (!nativeType.HasValue) hits[lane] = SlideDataBuilder.BuildHitAreas(path, definition.JudgeProfile);
             if (definition.IsFan && hits[lane].Count < 2)
                 throw new FormatException("Wifi lane has insufficient hit areas.");
         }
@@ -105,13 +102,13 @@ public sealed class SlideTable
                         path[i] = new Vector4((float)xy.Real, (float)xy.Imaginary, p.z, p.w - offset);
                     }
                 }
-                // Native V areas already use the mirrored type/start/end. Only
+                // Native areas already use the mirrored type/start/end. Only
                 // rotate into the star frame here, preserving C1/C2 exactly.
                 lanes[lane] = new Lane(path, SlideDataBuilder.ConvertAndRotateHitAreas(hits[lane], star,
-                    nativeVType.HasValue ? OptionMirrorID.Normal : mirror));
+                    nativeType.HasValue ? OptionMirrorID.Normal : mirror));
             }
             frames[star] = new Frame(lanes, offset);
         }
-        return new SlideTable(definition, mirror, frames, nativeVType);
+        return new SlideTable(definition, mirror, frames, nativeType);
     }
 }

@@ -168,7 +168,7 @@ namespace SinmaiAlpha.Notes.ExperimentalSlideJudge.Unified
 {
     public sealed class SlideTable
     {
-        public bool UsesNativeVTable;
+        public bool UsesNativeTable;
         public sealed class Lane { public List<SlideManager.HitArea> HitAreas; }
         public sealed class Frame { public Lane[] Lanes; }
         public Frame[] Frames=new Frame[8];
@@ -180,7 +180,7 @@ namespace SinmaiAlpha.Notes.ExperimentalSlideJudge.Unified
         {
             Calls++;table=null;note.SlideCode=code;note.TouchMirror=mirror;note.SlidePathList.Clear();note.SlideHitAreasList.Clear();
             if(code=="invalid")return false;
-            table=new SlideTable{UsesNativeVTable=code=="v"};note.IsFan=code=="fan";note.SlidePathLength=240;
+            table=new SlideTable{UsesNativeTable=code=="v"};note.IsFan=code=="fan";note.SlidePathLength=240;
             for(int star=0;star<8;star++){
                 var hits=SlideManager.Legacy();
                 note.SlidePathList.Add(new(){new(0),new(60),new(120),new(180),new(240)});

@@ -16,9 +16,13 @@ static class NativeVTests
         Check(data.ParseSlideCode(code, mirror), "V parse " + code);
         return data;
     }
-    static SlideType MirrorType(SlideType type, int mirror) => mirror is 1 or 2
-        ? type == SlideType.Slide_Skip_L ? SlideType.Slide_Skip_R : type == SlideType.Slide_Skip_R ? SlideType.Slide_Skip_L : type
-        : type;
+    static SlideType MirrorType(SlideType type, int mirror) => mirror is 1 or 2 ? type switch {
+        SlideType.Slide_Circle_L => SlideType.Slide_Circle_R, SlideType.Slide_Circle_R => SlideType.Slide_Circle_L,
+        SlideType.Slide_Curve_L => SlideType.Slide_Curve_R, SlideType.Slide_Curve_R => SlideType.Slide_Curve_L,
+        SlideType.Slide_Bend_L => SlideType.Slide_Bend_R, SlideType.Slide_Bend_R => SlideType.Slide_Bend_L,
+        SlideType.Slide_Thunder_L => SlideType.Slide_Thunder_R, SlideType.Slide_Thunder_R => SlideType.Slide_Thunder_L,
+        SlideType.Slide_Skip_L => SlideType.Slide_Skip_R, SlideType.Slide_Skip_R => SlideType.Slide_Skip_L,
+        _ => type } : type;
 
     static void EqualAreas(List<SlideManager.HitArea> expected, List<SlideManager.HitArea> actual, string label)
     {
@@ -31,7 +35,7 @@ static class NativeVTests
     internal static void Run()
     {
         var cases = 0; var replayFrames = 0; var random = new Random(170);
-        foreach (var row in SlideManager.Cases.Where(r => r.GetProperty("type").GetInt32() is 8 or 11 or 12))
+        foreach (var row in SlideManager.Cases.Where(r => r.GetProperty("type").GetInt32() != 13))
             for (var rotation = 0; rotation < 8; rotation++) for (var mirror = 0; mirror < 4; mirror++)
             {
                 var code = Program.Rotate(row.GetProperty("code").GetString(), rotation);
@@ -40,7 +44,7 @@ static class NativeVTests
                 var data = Load(code, rotation, end, (OptionMirrorID)mirror);
                 var start = data.startButtonPos;
                 end = data.slideData.targetNote;
-                Check(data.Table.UsesNativeVTable && data.slideData.type == type, "Native V type lost " + code);
+                Check(data.Table.UsesNativeTable && data.slideData.type == type, "Native V type lost " + code);
                 for (var star = 0; star < 8; star++)
                     EqualAreas(SlideManager.NativeVFixture(type, start, end, star), data.GetSlideHitAreas(star), code);
 
@@ -86,18 +90,32 @@ static class NativeVTests
         }
 
         // Redundant nodes preserve the same physical legs and native rule.
-        Check(Load("1B1CK3", 0, 2, OptionMirrorID.Normal).Table.UsesNativeVTable, "Collinear center leg not normalized");
-        Check(Load("1A3B3CK7", 0, 6, OptionMirrorID.Normal).Table.UsesNativeVTable, "Collinear big V leg not normalized");
+        Check(Load("1B1CK3", 0, 2, OptionMirrorID.Normal).Table.UsesNativeTable, "Collinear center leg not normalized");
+        Check(Load("1A3B3CK7", 0, 6, OptionMirrorID.Normal).Table.UsesNativeTable, "Collinear big V leg not normalized");
+        foreach (var code in new[] { "1CK5", "1>K3", "1>A2>K3" })
+            Check(Load(code, 0, 4, OptionMirrorID.Normal).Table.UsesNativeTable, "Equivalent subdivided path lost " + code);
+        for (int start = 0; start < 8; start++) for (int mirror = 0; mirror < 4; mirror++)
+        {
+            int end = (start + 4) & 7;
+            var fan = Load($"DF1:{start + 1}w{end + 1}", start, end, (OptionMirrorID)mirror);
+            Check(fan.Table.UsesNativeTable && fan.IsFan, "standard fan lost");
+            for (int star = 0; star < 8; star++) for (int offset = -1; offset <= 1; offset++)
+            {
+                int goal = (fan.slideData.targetNote + offset) & 7;
+                EqualAreas(SlideManager.NativeVFixture(SlideType.Slide_Fan, fan.startButtonPos, goal, star),
+                    fan.GetSlideHitAreas(star, goal), "fan");
+            }
+        }
         var before = SlideManager.NativeVCalls;
-        foreach (var code in new[] { "1K5", "1CK5", "1A3K2", "1A4K6", "1A3A5K7", "1Q9A3K5",
-            "DG2:1A3K5", "DG1:1V35", "TG1:1V35", "B1K5", "DF1:1w5" })
-            Check(!Load(code, 0, 4, OptionMirrorID.Normal).Table.UsesNativeVTable, "Non-native/touch path incorrectly replaced " + code);
+        foreach (var code in new[] { "1A3K2", "1A4K6", "1A3A5K7", "1Q9A3K5",
+            "DG2:1A3K5", "DG1:1V35", "TG1:1V35", "B1K5" })
+            Check(!Load(code, 0, 4, OptionMirrorID.Normal).Table.UsesNativeTable, "Non-native/touch path incorrectly replaced " + code);
         Check(SlideManager.NativeVCalls == before, "Non-V path used native tables");
 
         // The restored return-v is used only if the running game supplies it.
         SlideManager.RestoredReturnV = false;
-        try { Check(!Load("1CK1", 0, 0, OptionMirrorID.Normal).Table.UsesNativeVTable, "Missing native V table did not fall back"); }
+        try { Check(!Load("1CK1", 0, 0, OptionMirrorID.Normal).Table.UsesNativeTable, "Missing native V table did not fall back"); }
         finally { SlideManager.RestoredReturnV = true; }
-        Console.WriteLine($"PASS {cases} native v/V rotations/mirrors, {cases * 8} exact tables, tail windows, {replayFrames} manual input frames; mandatory checkpoints and non-native opt-out");
+        Console.WriteLine($"PASS {cases} native non-fan rotations/mirrors, {cases * 8} exact tables plus 768 Wi-Fi lane tables, tail windows, {replayFrames} manual input frames; mandatory checkpoints and non-native opt-out");
     }
 }

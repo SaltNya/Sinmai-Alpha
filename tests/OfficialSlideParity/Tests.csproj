@@ -11,7 +11,7 @@
     <Compile Include="../../src/Notes/Libs/CustomSlideNoteData.cs" Link="CustomSlideNoteData.cs" />
     <Compile Include="../../src/Notes/ExperimentalSlideJudge/Unified/SlideDefinition.cs" Link="SlideDefinition.cs" />
     <Compile Include="../../src/Notes/ExperimentalSlideJudge/Unified/SlideTable.cs" Link="SlideTable.cs" />
-    <Compile Include="../../src/Notes/ExperimentalSlideJudge/Unified/NativeVSlide.cs" Link="NativeVSlide.cs" />
+    <Compile Include="../../src/Notes/ExperimentalSlideJudge/Unified/NativeSlide.cs" Link="NativeSlide.cs" />
     <Compile Include="../../src/Notes/ExperimentalSlideJudge/Unified/SlideCodeParser.cs" Link="UnifiedParser.cs" />
     <Compile Include="../../src/Notes/ExperimentalSlideJudge/Unified/SlideDataBuilder.cs" Link="UnifiedBuilder.cs" />
     <Compile Include="../../src/Notes/ExperimentalSlideJudge/Unified/UnifiedGeometry.cs" />

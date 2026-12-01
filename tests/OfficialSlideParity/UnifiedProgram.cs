@@ -81,7 +81,7 @@ static class Program
             CompatibilitySnapshots.Verify(Path.Combine(AppContext.BaseDirectory, "CompatibilityBaseline.json"));
             SlideTableTests.Run();
             NativeVTests.Run();
-            var report=new List<string>{"Unified SC/SSS geometry audit with native v/V compatibility", "Native v/V uses game tables and type; other paths use the shared geometric generator.",""};
+            var report=new List<string>{"Unified SC/SSS geometry audit with native shape compatibility", "Identical stock shapes use game tables and type; custom paths use the geometric generator.",""};
             foreach(var row in SlideManager.Cases.Where(r=>r.GetProperty("type").GetInt32()!=13))
             {
                 var code=row.GetProperty("code").GetString();var baseline=Load(code).GetSlideHitAreas(0);
@@ -127,15 +127,15 @@ static class Program
                 var code=$"DF1:{rotation+1}{(dZone?"d":"")}w{(rotation+4)%8+1}";
                 var data=Load(code,rotation,(rotation+4)&7,mirror);
                 Check(data.IsFan&&data.slideData.type==SlideType.Slide_Fan,"fan lanes");
-                foreach(var frame in data.Table.Frames)foreach(var lane in frame.Lanes)Validate(lane.HitAreas,data.JudgeProfile);
+                foreach(var frame in data.Table.Frames)foreach(var lane in frame.Lanes)Validate(lane.HitAreas,SlideJudgeProfile.ExtendedTouch);
             }
             var nodes=new List<Complex>{Complex.Zero};
             for(int i=1;i<=8;i++)nodes.AddRange(new[]{MaiGeometry.PointGroupA(i),MaiGeometry.PointGroupB(i),MaiGeometry.PointGroupD(i),MaiGeometry.PointGroupE(i)});
             foreach(var from in nodes)foreach(var to in nodes)foreach(var profile in Enum.GetValues<SlideJudgeProfile>())
                 FreePath(new ParametricSlidePath(new[]{new ParametricSlidePath.LineSegment(from,to)}),profile);
-            report.Add($"\nPanel queues equal to native: {same}/70 non-fan cases (includes restored Finale return-v). Native v/V distances and skip types match; other shapes retain geometric distances.");
+            report.Add($"\nPanel queues equal to native: {same}/70 non-fan cases (includes restored Finale return-v). Stock shapes use native distances and skip types.");
             if(args.Length>0)File.WriteAllLines(args[0],report);
-            Console.WriteLine($"PASS {n} ABC rotation/mirror cases; 64 normal/D fan cases; 2178 two-profile node-pair checks; explicit sensor opt-in; only native v/V table reads ({watch.ElapsedMilliseconds} ms)");
+            Console.WriteLine($"PASS {n} ABC rotation/mirror cases; 64 normal/D fan cases; 2178 two-profile node-pair checks; explicit sensor opt-in; native tables and custom opt-outs ({watch.ElapsedMilliseconds} ms)");
             Console.WriteLine(report[^1]);return 0;
         }
         catch(Exception e){Console.WriteLine("FAIL "+e);return 1;}

@@ -21,7 +21,7 @@
 
 结构
   Unified/：此前统一定义、ABC/ABCDE 策略、34×34 过区表、距离修正、镜像、
-  B/C 起点解析和恒半径极坐标圆弧尾型识别、原版 V 表兼容及连段实际 owner。
+  B/C 起点解析和恒半径极坐标圆弧尾型识别、原版等形滑条取表及连段实际 owner。
   UnifiedSlideNoteData.TryParseInto 把完整新表写入原类既有字段；不替换游戏
   注册的 NoteData 类型。旧 FanVisualOffsets、TouchGeometry 等接口继续可用。
   UnifiedSlideHooks：启用时让旧 transpiler 透传，使用新 transpiler 捕获真正
@@ -38,7 +38,8 @@
 
 暂不使用最新轮廓算法的范围
   原生 NoteData 始终走游戏原表。Wi-Fi、连接星星整条链使用 Unified 表；
-  等效原版 V 形使用 Unified 中经过验证的原版 V 兼容表。
+  标准 SC/SSS 与原版等形时，从运行中的 SlideManager 读取判定表并保留原版类型。
+  标准 Wi-Fi 分别取三轨的原表，包括侧轨尾部 D 区。自定义 D 区 Wi-Fi 保留扩展判定。
   连段在 ParseSlideCode 之后才分配 child/ConnectSlide，因此取表时再次检查，
   防止连接星星里混入单段轮廓算法。
   零长度、端点未被模型覆盖、超过计算预算或无效距离会保留 Unified 表并输出
@@ -55,7 +56,7 @@
 验证
   tests/ExperimentalSlideJudge/Math：实际新数学代码与未改动的离线原型对照，
   包含镜像、八个起点坐标系、手动推进、重复区、退化回退和输入分配检查。
-  tests/OfficialSlideParity：验证迁移后的 Unified 表、原版 V 兼容和既有快照。
+  tests/OfficialSlideParity：验证迁移后的 Unified 表、原版等形滑条、Wi-Fi 三轨兼容和既有快照。
   tests/ExperimentalSlideJudge/Runtime：使用游戏 API 替身执行实际 Harmony
   补丁和原取表 transpiler，检查开/关、参数注入、对象复用、配置编码、缓存
   回收、连段实际 owner 和箭头数量。关闭时两代新算法都不会运行。

@@ -41,8 +41,6 @@ namespace Manager
         public List<UnityEngine.Vector4> GetSlidePath(SlideType type,int start,int end,int star)=>throw new Exception("Native path lookup is forbidden");
         public List<HitArea> GetSlideHitArea(SlideType type,int start,int end,int star)
         {
-            if (type is not (SlideType.Slide_Corner or SlideType.Slide_Skip_L or SlideType.Slide_Skip_R))
-                throw new Exception("Only the explicit native v/V compatibility rule may read game tables");
             NativeVCalls++;
             return NativeVFixture(type, start, end, star);
         }

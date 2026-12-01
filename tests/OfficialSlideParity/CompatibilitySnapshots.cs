@@ -86,15 +86,16 @@ static class CompatibilitySnapshots
         if (current.Count != expected.Count) throw new Exception("Compatibility snapshot coverage changed");
         // This behavior change is intentional and checked against native tables
         // separately. Keep the original fixture; do not bless new output hashes.
-        var changedV = SlideManager.Cases.Where(r => r.GetProperty("type").GetInt32() is 8 or 11 or 12)
+        var nativeCodes = SlideManager.Cases.Where(r => r.GetProperty("type").GetInt32() != 13)
             .Select(r => r.GetProperty("code").GetString()).ToHashSet();
+        for (int key = 1; key <= 8; key++) nativeCodes.Add($"DF1:{key}w{(key + 3) % 8 + 1}");
         var unchanged = 0;
         foreach (var (key, value) in expected)
         {
-            if (changedV.Contains(key.Substring(0, key.IndexOf("/mirror=", StringComparison.Ordinal)))) continue;
+            if (nativeCodes.Contains(key.Substring(0, key.IndexOf("/mirror=", StringComparison.Ordinal)))) continue;
             if (current[key] != value) throw new Exception("Path/judge table changed: " + key);
             unchanged++;
         }
-        Console.WriteLine($"PASS {unchanged} unchanged pre-refactor tables; native v/V changes have separate exact parity checks");
+        Console.WriteLine($"PASS {unchanged} unchanged pre-refactor tables; stock-shaped changes have separate exact parity checks");
     }
 }
