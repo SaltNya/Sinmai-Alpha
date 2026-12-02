@@ -90,7 +90,8 @@ internal static class ScrollVisualTiming
         internal SlidePresentation(float bodyAlpha, float starAlpha)
         { BodyAlpha = bodyAlpha; StarAlpha = starAlpha; StarScale = starAlpha + .5f; }
     }
-    internal static SlidePresentation SlideAppearance(float now, float head, float launch, float speed, float slideOption, bool touch)
+    internal static SlidePresentation SlideAppearance(float now, float head, float launch, float speed, float slideOption, bool touch,
+        bool suppressGuideStarFade = false, bool showGuideAtLaunch = false)
     {
         float Fade(float target, float offset)
         {
@@ -102,6 +103,12 @@ internal static class ScrollVisualTiming
         var body = Fade(head, lead);
         if (!touch && now < head)
             body = lead >= -.1f ? 0 : now >= head - 50 ? 1 : body * .55f;
+        if (suppressGuideStarFade)
+        {
+            // SlideDrop starts on the first frame past launch. WifiDrop and TouchSlideDrop include the launch frame.
+            bool moving = now > head && (now > launch || now == launch && showGuideAtLaunch);
+            return new SlidePresentation(body, moving ? 1 : 0);
+        }
         var star = now <= head ? 0 : now >= launch ? 1 : touch ? Fade(launch, lead) :
             Math.Max(0, Math.Min(1, (now - head) / (launch - head)));
         return new SlidePresentation(body, star);

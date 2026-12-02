@@ -37,7 +37,7 @@ public partial class CustomNoteTypes
         }
 
         // 光效层（EffectSprite，private）：贴地雷光效 + 标记（SetSprite 会重置，postfix 重贴）。
-        var effect = Traverse.Create(bs).Field("EffectSprite").GetValue<SpriteRenderer>();
+        var effect = BreakArrowGlow(bs);
         if (effect != null && MineTextures.TryGetValue("slide_break_eff_mine", out var effTexture))
         {
             MineBreakSlides.Add(bs);

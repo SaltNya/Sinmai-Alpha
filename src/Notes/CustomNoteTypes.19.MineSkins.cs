@@ -204,18 +204,6 @@ public partial class CustomNoteTypes
         return replaced;
     }
 
-    private static void OffsetChildPosition(Component root, string childName, Vector3 offset)
-    {
-        if (root == null) return;
-        foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
-        {
-            if (child.name.StartsWith(childName, StringComparison.OrdinalIgnoreCase))
-            {
-                child.localPosition += offset;
-            }
-        }
-    }
-
     private static bool ReplaceFirstSprite(Component root, string textureKey)
     {
         if (root == null || !MineTextures.TryGetValue(textureKey, out var texture)) return false;
@@ -329,9 +317,6 @@ public partial class CustomNoteTypes
             replaced |= ReplaceChildSprite(root, "Down", fallbackKey);
             replaced |= ReplaceChildSprite(root, "Left", fallbackKey);
             replaced |= ReplaceChildSprite(root, "Just", fallbackKey);
-
-            // 临时补偿：Down 看起来偏高，往下挪一点。
-            OffsetChildPosition(root, "Down", new Vector3(0f, -3f, 0f));
 
             // 地雷 touch 外框（Border/Reserve）：普通地雷 touch（MNTTP）用 touch_mine_border_2/3，
             // 绝赞地雷 touch（MBTTP，MineTouchNoteB.IsMineTouchBreak）用 touch_break_mine_border_2/3。

@@ -67,6 +67,7 @@ public partial class CustomNoteTypes
     private static readonly HashSet<SpriteRenderer> VisualOverlayRenderers = new();
     private static readonly AccessTools.FieldRef<NoteGuide, SpriteRenderer> VisualHintLine = AccessTools.FieldRefAccess<NoteGuide, SpriteRenderer>("_spriteRender");
     private static readonly AccessTools.FieldRef<NoteGuide, SpriteRenderer> VisualEachLine = AccessTools.FieldRefAccess<NoteGuide, SpriteRenderer>("_spriteEachRender");
+    private static readonly AccessTools.FieldRef<BreakSlide, SpriteRenderer> BreakArrowGlow = AccessTools.FieldRefAccess<BreakSlide, SpriteRenderer>("EffectSprite");
     private static List<(int Bar, int Grid, string Kind, string Text)> PendingVisualCommands => RuntimeCharts.Current.PendingVisualCommands;
     private static string pendingVisualMarker { get => RuntimeCharts.Current.pendingVisualMarker; set => RuntimeCharts.Current.pendingVisualMarker = value; }
 
@@ -214,10 +215,11 @@ public partial class CustomNoteTypes
             var seen = new HashSet<SpriteRenderer>();
             var holdBody = __instance is HoldNote || __instance is BreakHoldNote
                 ? Traverse.Create(__instance).Field("SpriteRender").GetValue<SpriteRenderer>() : null;
-            void Add(SpriteRenderer sprite, bool guide = false, bool skin = true)
+            void Add(SpriteRenderer sprite, bool guide = false, bool skin = true, bool alphaOnly = false)
             {
                 if (sprite != null && !VisualOverlayRenderers.Contains(sprite) && seen.Add(sprite))
-                    lease.Parts.Add(new VisualPart { Native = sprite, HoldBody = holdBody, Guide = guide, Skin = skin && !guide ? payload.SlideSkin : null, Mine = lease.Payload.Note.Mine });
+                    lease.Parts.Add(new VisualPart { Native = sprite, HoldBody = holdBody, Guide = guide, AlphaOnly = alphaOnly,
+                        Skin = skin && !guide ? payload.SlideSkin : null, Mine = lease.Payload.Note.Mine });
             }
             void AddObject(GameObject obj, bool guide = false)
             {
@@ -233,7 +235,12 @@ public partial class CustomNoteTypes
             else if (__instance is SlideRoot)
             {
                 foreach (var sprite in fields.Field("_spriteRenders").GetValue<List<SpriteRenderer>>()) Add(sprite);
-                foreach (var arrow in fields.Field("_breakSpriteRenders").GetValue<List<BreakSlide>>()) Add(arrow?.SpriteRender);
+                foreach (var arrow in fields.Field("_breakSpriteRenders").GetValue<List<BreakSlide>>())
+                {
+                    if (arrow == null) continue;
+                    Add(arrow.SpriteRender);
+                    Add(BreakArrowGlow(arrow), skin: false, alphaOnly: true);
+                }
                 AddObject(fields.Field("_baseStarNote").GetValue<GameObject>(), true);
             }
             else
@@ -279,7 +286,7 @@ public partial class CustomNoteTypes
         render.sharedMaterial = native.sharedMaterial;
         native.GetPropertyBlock(overlay.Properties); render.SetPropertyBlock(overlay.Properties);
         if (progress) ApplyTouchProgressLiveVisual(render, live);
-        var gpuTint = !part.Hint && !progress && (color.HasValue || alpha.HasValue) &&
+        var gpuTint = !part.Hint && !part.AlphaOnly && !progress && (color.HasValue || alpha.HasValue) &&
             ApplyNoteTintMaterial(render, source, native.color, color, alpha, native.sharedMaterial, tintWeight: live.TintWeight);
         if (!progress && !gpuTint && color.HasValue)
             render.sprite = GetVisualTintSprite(source, color.Value, native.color);

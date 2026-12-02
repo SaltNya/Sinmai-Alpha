@@ -19,7 +19,7 @@ public partial class CustomNoteTypes
     private sealed class SlideAppearanceLease
     {
         public float Head, Launch, Speed, Option;
-        public bool Touch;
+        public bool Touch, SuppressGuideStarFade, ShowGuideAtLaunch;
         public BirthSpeedCurve HsCurve;
         public SpriteRenderer[] Body, Stars;
         public GameObject[] StarObjects;
@@ -46,8 +46,11 @@ public partial class CustomNoteTypes
         RestoreSlideBodyAppearance(owner);
         SlideAppearances.Remove(owner);
         var hs = ResolvePlayableHs(note);
-        var referenceStyle = SpeedClass(note).SlideAppearance;
-        if (referenceStyle == 0 && Math.Abs(hs - 1) < .00001f && !(VisualNotes.TryGetValue(note, out var payload) && payload.Hs != null)) return;
+        VisualNotes.TryGetValue(note, out var payload);
+        var referenceStyle = payload?.Note.SlideAppearance ?? 0;
+        var styleBody = referenceStyle != 0 || Math.Abs(hs - 1) >= .00001f || payload?.Hs != null;
+        var suppressFade = payload?.Note.SuppressGuideStarFade == true;
+        if (!styleBody && !suppressFade) return;
         var fields = Traverse.Create(owner);
         var lease = new SlideAppearanceLease
         {
@@ -55,23 +58,35 @@ public partial class CustomNoteTypes
             Launch = fields.Field("StarLaunchMsec").GetValue<float>(),
             Speed = RingViewSpeed(fields.Field("DefaultMsec").GetValue<float>()) * hs,
             Option = ((int)Singleton<GamePlayManager>.Instance.GetGameScore(owner.MonitorId).UserOption.SlideSpeed - 10) * .1f,
+            SuppressGuideStarFade = suppressFade,
+            // Raw SC and cross-area paths use TouchSlideDrop. DG1 is a regular ring slide.
+            ShowGuideAtLaunch = owner is SlideFan || note is CustomSlideNoteData custom && custom.SlideCode != null &&
+                !custom.SlideCode.StartsWith("DG1:", StringComparison.Ordinal),
             Touch = referenceStyle != 0 ? referenceStyle == 2 : IsTouchSlideAppearance(note)
         };
-        lease.HsCurve = PrepareBirthSpeed(note, fields.Field("DefaultMsec").GetValue<float>(), lease.Option);
+        if (styleBody) lease.HsCurve = PrepareBirthSpeed(note, fields.Field("DefaultMsec").GetValue<float>(), lease.Option);
         if (owner is SlideFan)
         {
-            lease.Body = fields.Field("_spriteLines").GetValue<SpriteRenderer[]>();
+            if (styleBody) lease.Body = fields.Field("_spriteLines").GetValue<SpriteRenderer[]>();
             lease.Stars = fields.Field("_baseSpriteStars").GetValue<SpriteRenderer[]>();
             lease.StarObjects = fields.Field("_baseStarObjs").GetValue<GameObject[]>();
         }
         else
         {
-            var count = fields.Field("_dispLaneNum").GetValue<int>();
-            lease.Body = fields.Field("BreakFlag").GetValue<bool>()
-                ? fields.Field("_breakSpriteRenders").GetValue<List<BreakSlide>>().Take(count).Select(s => s.SpriteRender).ToArray()
-                : fields.Field("_spriteRenders").GetValue<List<SpriteRenderer>>().Take(count).ToArray();
+            if (styleBody)
+            {
+                var count = fields.Field("_dispLaneNum").GetValue<int>();
+                lease.Body = fields.Field("BreakFlag").GetValue<bool>()
+                    ? fields.Field("_breakSpriteRenders").GetValue<List<BreakSlide>>().Take(count).Select(s => s.SpriteRender).ToArray()
+                    : fields.Field("_spriteRenders").GetValue<List<SpriteRenderer>>().Take(count).ToArray();
+            }
             lease.Stars = new[] { fields.Field("BaseSpriteRender").GetValue<SpriteRenderer>() };
             lease.StarObjects = new[] { fields.Field("_baseStarNote").GetValue<GameObject>() };
+        }
+        if (suppressFade && note.type.isBreak())
+        {
+            // Initialize clears the star sprite but leaves the pooled break glow at its previous opacity.
+            foreach (var star in lease.StarObjects) star.GetComponent<BreakStarNote>()?.ExecuteSlideBreakEffect();
         }
         SlideAppearances.Add(owner, lease);
     }
@@ -87,7 +102,7 @@ public partial class CustomNoteTypes
     }
     private static void ApplySlideBodyAppearance(SlideRoot owner)
     {
-        if (!SlideAppearances.TryGetValue(owner, out var lease) || owner.IsEnd()) return;
+        if (!SlideAppearances.TryGetValue(owner, out var lease) || lease.Body == null || owner.IsEnd()) return;
         var now = NotesManager.GetCurrentMsec();
         if (now + NoteJudge.JudgeAdjustMs >= lease.Head) return; // native trail owns arrows once input can consume them
         var alpha = lease.HsCurve?.Fade(now)
@@ -104,7 +119,8 @@ public partial class CustomNoteTypes
         if (!SlideAppearances.TryGetValue(owner, out var lease) || owner.IsEnd()) return;
         var now = NotesManager.GetCurrentMsec();
         if (now > lease.Launch) return; // native motion/SV postprocess controls the moving star
-        var presentation = ScrollVisualTiming.SlideAppearance(now, lease.Head, lease.Launch, lease.Speed, lease.Option, lease.Touch);
+        var presentation = ScrollVisualTiming.SlideAppearance(now, lease.Head, lease.Launch, lease.Speed, lease.Option, lease.Touch,
+            lease.SuppressGuideStarFade, lease.ShowGuideAtLaunch);
         var size = Singleton<GamePlayManager>.Instance.GetGameScore(owner.MonitorId).UserOption.SlideSize.GetValue();
         for (var i = 0; i < lease.Stars.Length; i++)
         {
