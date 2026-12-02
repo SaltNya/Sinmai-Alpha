@@ -351,6 +351,9 @@ public partial class CustomNoteTypes
             float fallback = 1, speed = 1, last = 0, distance = 0;
             foreach (var p in points)
             {
+                // Bounce searches these segments for its takeoff. Include the normal-speed
+                // opening when the first authored SV is later in the chart.
+                if (curve.Count == 0 && p.Key > 0) curve.Add((0f, 1f, 0f));
                 distance += (p.Key - last) * speed;
                 last = p.Key;
                 fallback = p.Value.Global ?? fallback;

@@ -78,6 +78,21 @@ public partial class CustomNoteTypes
         var end = (float)FEndPos.GetValue(owner);
         return start + (end - start) * ((radius - SpawnDefaultRadius) / SpawnRadiusSpan);
     }
+
+    // Native tap bodies grow during NoteCheck, which fake notes bypass to avoid scoring.
+    // Reproduce that visual only when the native approach owns the note's position.
+    private static void DrawNativeFakeTapScale(NoteBase owner)
+    {
+        if (!(owner is TapNote || owner is StarNote || owner is BreakNote) ||
+            !IsFakeNoteOwner(owner) || owner.IsEnd()) return;
+        var body = (GameObject)RingNoteObject.GetValue(owner);
+        var duration = (float)FDefaultMsec.GetValue(owner);
+        if (body == null || duration <= 0) return;
+        var remaining = (float)FAppearMsec.GetValue(owner) - NotesManager.GetCurrentMsec() - (float)FMaiBugAdjust.Invoke(owner, null);
+        var fade = Mathf.Clamp01(2f - remaining / duration);
+        var size = fade * Singleton<GamePlayManager>.Instance.GetGameScore(owner.MonitorId).UserOption.NoteSize.GetValue();
+        body.transform.localScale = new Vector3(size, size, 0);
+    }
     private static float RingFirstVisibleTime(NoteData note, float duration)
     {
         var index = note.indexNote;
@@ -165,7 +180,11 @@ public partial class CustomNoteTypes
             try
             {
                 if (TryBouncePresentation(__instance)) return;
-                if (!TryRingPresentation(__instance, false, out var head)) return;
+                if (!TryRingPresentation(__instance, false, out var head))
+                {
+                    DrawNativeFakeTapScale(__instance);
+                    return;
+                }
                 var noteObject = (GameObject)RingNoteObject.GetValue(__instance);
                 if (noteObject == null) return;
                 var nativeSize = Singleton<GamePlayManager>.Instance.GetGameScore(__instance.MonitorId).UserOption.NoteSize.GetValue();
@@ -206,6 +225,7 @@ public partial class CustomNoteTypes
                 {
                     var scale = Math.Abs(head.Radius / SpawnJudgeLine);
                     guide.transform.localScale = new Vector3(scale, scale, 1);
+                    guide.transform.localRotation = head.Radius < 0 ? Quaternion.Euler(0, 0, 180) : Quaternion.identity;
                     guide.SetAlpha(head.Scale);
                 }
                 // No input, NoteStat, JudgeResult, timing, queue, result or audio writes.
