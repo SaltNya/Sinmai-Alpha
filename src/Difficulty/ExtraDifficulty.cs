@@ -75,11 +75,10 @@ public static partial class ExtraDifficulty
         if (string.IsNullOrWhiteSpace(chartPath)) return Theme.None;
         try
         {
-            var folder = Path.GetDirectoryName(FileSystem.ResolvePath(chartPath));
-            if (string.IsNullOrEmpty(folder)) return Theme.None;
             var chartKey = FileSystem.ResolvePath(chartPath);
             var cacheKey = chartKey + "|" + difficulty;
             if (Markers.TryGetValue(cacheKey, out var marked)) return marked;
+            if (string.IsNullOrEmpty(Path.GetDirectoryName(chartKey))) return Theme.None;
             marked = Theme.None;
             var flags = ChartMetadata.Read(chartKey, difficulty, message => MelonLogger.Warning("[ExtraDifficulty] " + message));
             if (flags != null)
@@ -323,19 +322,19 @@ public static partial class ExtraDifficulty
     {
         var sheet = NumberSheet(theme) ?? NativeSheet(difficulty, utage);
         var art = GetLevelArt(owner, difficulty, utage, theme, sheet);
-        foreach (var name in new[] { "_digitLevel", "_doubleDigitLevel", "_difficultySingle", "_difficultyDouble", "_singleLevel", "_doubleLevel" })
+        foreach (var name in LevelCounterNames)
         {
             var counter = Field<SpriteCounter>(owner, name);
             if (counter == null) continue;
             SetLevelLabel(counter, art, art?.HasCornerQuestion == true ? QuestionMarker(owner, name) : null);
-            if (sheet == null) continue;
+            if (sheet == null || ReferenceEquals(CounterSheet?.GetValue(counter), sheet)) continue;
             counter.SetSpriteSheet(sheet);
             // SetAllDirty does not recompute SpriteCounter's stored UVs.
             var text = Field<string>(counter, "mainText");
             if (text != null) counter.ChangeText(text);
         }
         var image = Field<Image>(owner, "_levelTextImage");
-        if (image != null && sheet?.Length > 14) image.sprite = sheet[14];
+        if (image != null && sheet?.Length > 14 && image.sprite != sheet[14]) image.sprite = sheet[14];
     }
     private static void Scan(MonitorBase monitor)
         => ScanImages(monitor);

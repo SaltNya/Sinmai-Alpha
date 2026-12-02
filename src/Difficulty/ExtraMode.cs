@@ -15,7 +15,7 @@ using Object = UnityEngine.Object;
 namespace SinmaiAlpha.Difficulty;
 
 // Cosmetic only: never changes ScoreKind, music IDs or gameplay feature gates.
-public static class ExtraMode
+public static partial class ExtraMode
 {
     internal const string Marker = "// SINMAI_ALPHA_MODE\t";
     private sealed class Stamp { public long Length, Ticks; public int CheckedAt; public string Mode; }
@@ -161,12 +161,15 @@ public static class ExtraMode
     {
         if (applying || image == null) return;
         Images.TryGetValue(image, out var lease);
-        var native = lease != null && image.sprite == lease.Applied ? lease.Original : image.sprite;
+        var current = image.sprite;
+        var native = lease?.Applied != null && current == lease.Applied ? lease.Original : current;
         var key = IconKey(native?.name);
         if (key == null) { if (lease != null) { lease.Applied = null; lease.Original = null; } return; }
         var mode = ReadMode(ExtraDifficulty.ModeChart(image, native.name));
         var replacement = mode == null ? null : GetSprite(mode, key, native);
         if (lease == null) lease = Images.GetValue(image, _ => new Lease());
+        // A card can be re-indexed while this image is temporarily showing a non-badge.
+        if (lease.Original == null) TrackNewCardBadge(image);
         lease.Original = native; lease.Applied = replacement;
         var desired = replacement ?? native;
         if (image.sprite == desired) return;
@@ -178,6 +181,11 @@ public static class ExtraMode
     private static void Refresh(Component owner)
     {
         if (owner == null) return;
+        if (owner is MusicChainCardObejct card)
+        {
+            RefreshCardBadges(card);
+            return;
+        }
         foreach (var image in owner.GetComponentsInChildren<Image>(true)) Apply(image);
     }
 
