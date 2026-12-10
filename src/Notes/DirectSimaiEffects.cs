@@ -56,7 +56,7 @@ public partial class CustomNoteTypes
             if (visual.ReferenceMotion && visual.Family == "slide" && !string.IsNullOrEmpty(visual.ReferenceSlide))
                 payload.SlideGeometry = new MajdataRegularPath(visual.ReferenceSlide, alpha053: true, geometryOnly: true);
             if (e.Skin != null && e.Shape != null) NoteSkins.TryGetValue(note, out payload.SlideSkin);
-            VisualNotes.Add(note, payload);
+            BindVisualNote(note, payload);
         }
 
         internal static void Build(NotesReader reader, DirectChart chart, string file, int player)
@@ -98,6 +98,7 @@ public partial class CustomNoteTypes
                     if (VisualNotes.TryGetValue(note, out var payload) && timeline.Animation.TryGetValue(payload.Stream, out var animation))
                     {
                         payload.ClockOffset = timeline.ClockOffset;
+                        animation.PrepareStyle(payload.Note);
                         if (animation.HasAnimatedHs) payload.Hs = animation.BirthHs(payload.Note, payload.Note.ExactHeadMsec.Value);
                     }
             }

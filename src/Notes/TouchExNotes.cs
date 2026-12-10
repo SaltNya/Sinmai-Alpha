@@ -32,10 +32,12 @@ public partial class CustomNoteTypes
         [HarmonyPrefix, HarmonyPriority(Priority.First + 30)]
         public static void Prefix(MA2Record rec, NotesData ____note, out TouchExReadState __state)
         {
-        if (!(CustomNoteTypes.FeaturesEnabled())) { __state = default; return; }
+            if (!CustomNoteTypes.FeaturesEnabled()) { __state = default; return; }
 
             __state = new TouchExReadState { MarkerIndex = -1, NoteCount = ____note?._noteData.Count ?? 0 };
-            if (rec?._str == null || rec._str.Count < 7 || !rec._str[0].EndsWith("TTP", StringComparison.Ordinal)) return;
+            if (rec?._str == null || rec._str.Count < 8) return;
+            var tag = rec._str[0];
+            if (!tag.EndsWith("TTP", StringComparison.Ordinal) && !tag.EndsWith("STP", StringComparison.Ordinal)) return;
             for (var i = 7; i < rec._str.Count; i++)
             {
                 if (rec._str[i] != "XT1") continue;

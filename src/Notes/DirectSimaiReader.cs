@@ -21,6 +21,7 @@ public partial class CustomNoteTypes
             ref LoadType ____loadType, ref bool __result)
         {
             if (!DirectSimaiSource.IsSlot(fileName) || ChartFeatureGate.IsA000(fileName)) return true;
+            using var memory = DirectChartLoadMemory.Begin();
             var state = RuntimeCharts.Reader(__instance, true);
             state.Enabled = state.Classified = true;
             var previous = RuntimeCharts.Enter(state);

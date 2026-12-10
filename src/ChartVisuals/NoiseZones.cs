@@ -1,6 +1,7 @@
 // Noise geometry and timeline from the user supplied MajdataPlayAlpha 2.0.3-alpha.8
 // GPL-3.0; see mc_repro/alpha-noise-20261004/reference-manifest.json.
 using System;
+using System.Linq;
 using System.Collections.Generic;
 namespace SinmaiAlpha.ChartVisuals
 {
@@ -281,70 +282,28 @@ public sealed class NoiseZoneTimeline
 {
 	private readonly List<NoiseZoneEvent> events = new List<NoiseZoneEvent>();
 
-	private readonly List<NoiseZoneEvent>[] spans = new List<NoiseZoneEvent>[33];
+    private readonly List<(double Start, double End)>[] spans = new List<(double, double)>[33];
 
-	public void Configure(IEnumerable<NoiseZoneEvent> source)
-	{
-		events.Clear();
-		if (source != null)
-		{
-			events.AddRange(source);
-		}
-		events.Sort(delegate(NoiseZoneEvent a, NoiseZoneEvent b)
-		{
-			double warningStart = a.WarningStart;
-			return warningStart.CompareTo(b.WarningStart);
-		});
-		for (int num = 0; num < spans.Length; num++)
-		{
-			List<NoiseZoneEvent>[] array = spans;
-			int num2 = num;
-			if (array[num2] == null)
-			{
-				array[num2] = new List<NoiseZoneEvent>();
-			}
-			spans[num].Clear();
-			List<NoiseZoneEvent> list = new List<NoiseZoneEvent>();
-			foreach (NoiseZoneEvent @event in events)
-			{
-				if (@event.Sensor == num)
-				{
-					list.Add(@event);
-				}
-			}
-			list.Sort(delegate(NoiseZoneEvent a, NoiseZoneEvent b)
-			{
-				double start = a.Start;
-				return start.CompareTo(b.Start);
-			});
-			foreach (NoiseZoneEvent item in list)
-			{
-				if (spans[num].Count == 0 || spans[num][spans[num].Count - 1].End < item.Start)
-				{
-					spans[num].Add(item);
-					continue;
-				}
-				NoiseZoneEvent noiseZoneEvent = spans[num][spans[num].Count - 1];
-				spans[num][spans[num].Count - 1] = new NoiseZoneEvent(num, noiseZoneEvent.Start, Math.Max(noiseZoneEvent.End, item.End) - noiseZoneEvent.Start, noiseZoneEvent.Start - noiseZoneEvent.WarningStart);
-			}
-		}
-	}
+    public void Configure(IEnumerable<NoiseZoneEvent> source)
+    {
+        events.Clear();
+        if (source != null) events.AddRange(source);
+        events.Sort((a, b) => a.WarningStart.CompareTo(b.WarningStart));
+        for (int i = 0; i < spans.Length; i++) (spans[i] ??= new()).Clear();
 
-	public bool IsBlocked(int sensor, double time)
-	{
-		foreach (NoiseZoneEvent @event in events)
-		{
-			if (@event.WarningStart > time)
-			{
-				break;
-			}
-			if (@event.Sensor == sensor && time >= @event.Start && time < @event.End)
-			{
-				return true;
-			}
-		}
-		return false;
-	}
+        // Store original endpoints so start-inclusive/end-exclusive input
+        // checks still agree on the exact frame at a boundary.
+        foreach (var zone in events.OrderBy(e => e.Start))
+        {
+            if ((uint)zone.Sensor >= (uint)spans.Length) continue;
+            var sensor = spans[zone.Sensor];
+            int last = sensor.Count - 1;
+            if (last < 0 || sensor[last].End < zone.Start) sensor.Add((zone.Start, zone.End));
+            else if (zone.End > sensor[last].End) sensor[last] = (sensor[last].Start, zone.End);
+        }
+    }
+
+    public bool IsBlocked(int sensor, double time) => TryGetActiveSpan(sensor, time, out _, out _);
 
 	public void Evaluate(double time, float[] warnings, bool[] active)
 	{
@@ -376,7 +335,7 @@ public sealed class NoiseZoneTimeline
 		{
 			return false;
 		}
-		List<NoiseZoneEvent> list = spans[sensor];
+		var list = spans[sensor];
 		int num = 0;
 		int num2 = list.Count - 1;
 		int num3 = -1;
@@ -409,7 +368,7 @@ public sealed class NoiseZoneTimeline
 		{
 			return false;
 		}
-		List<NoiseZoneEvent> list = spans[sensor];
+		var list = spans[sensor];
 		int num = 0;
 		int num2 = list.Count - 1;
 		int num3 = -1;
@@ -430,7 +389,7 @@ public sealed class NoiseZoneTimeline
 		{
 			return false;
 		}
-		NoiseZoneEvent noiseZoneEvent = list[num3];
+		var noiseZoneEvent = list[num3];
 		double num5 = Math.Max(noiseZoneEvent.End, noiseZoneEvent.Start + 0.1);
 		if (time >= num5)
 		{

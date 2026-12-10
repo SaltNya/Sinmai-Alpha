@@ -193,6 +193,7 @@ public partial class CustomNoteTypes
     }
     private static void ClearVisualTintCache()
     {
+        ClearGuideSectors();
         foreach (var sprite in BorrowedGraySprites.Values)
             if (sprite != null) { Object.Destroy(sprite.texture); Object.Destroy(sprite); }
         BorrowedGraySprites.Clear();
@@ -202,9 +203,11 @@ public partial class CustomNoteTypes
             Object.Destroy(sprite.texture); Object.Destroy(sprite);
         }
         VisualTintSprites.Clear(); VisualSourceTextures.Clear(); VisualTintFailures.Clear();
+        hintTintBuilt = 0; hintTintBytes = 0;
         VisualPixelScratch = null;
         ChartVisuals.VisualState.ReleaseIndexes();
         ResetHintTintWarmup();
+        foreach (var frame in PlayerVisualFrames) frame.Clear();
         foreach (var overlay in VisualOverlays.Values)
         { overlay.Restore(); if (overlay.Render != null) Object.Destroy(overlay.Render.gameObject); }
         VisualOverlays.Clear(); VisualOverlayRenderers.Clear();

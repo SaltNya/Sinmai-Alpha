@@ -194,4 +194,4 @@ SINMAI_ALPHA_MODE 与 Alpha 之间必须使用 Tab 制表符。手动添加时�
 
 无头滑条写成 `1!-5[4:1]` 时，引导星会等到起滑才出现。写成 `1?-5[4:1]` 时，引导星会提前淡入。同头分支沿用第一条的设置。旧版 MuConvert 导出的 MA2 需要从原始 Simai 重新转换，才能保留这一区别。
 
-从源码构建时，将[配套的 MuConvert-Alpha 源码](https://github.com/SaltNya/MuConvert-Alpha/tree/a1b96e831b2a4a3e6807a9841e728e5aac9ca521)放在本仓库旁，或给 `build.ps1` 传入 `-SimaiSource` 指定其源码目录。游戏包只带兼容 Mono 的 Simai 语法库及运行依赖。
+从源码构建时，将[配套的 MuConvert-Alpha 源码](https://github.com/SaltNya/MuConvert-Alpha/tree/1cdc55748f86265e59edfae3ece2208bd8240c9f)放在本仓库旁，或给 `build.ps1` 传入 `-SimaiSource` 指定其源码目录。游戏包只带兼容 Mono 的 Simai 语法库及运行依赖。

@@ -26,12 +26,15 @@ public partial class CustomNoteTypes
         public SkinNote Note;
         public (SpriteRenderer Render, Sprite Replacement, Sprite Original)[] Parts;
         public int Monitor;
+        public bool KeepDuringUpdate;
         public void Apply()
         {
             for (int i = 0; i < Parts.Length; i++)
             {
                 ref var part = ref Parts[i];
-                part.Original = part.Render.sprite;
+                var current = part.Render.sprite;
+                if (KeepDuringUpdate && current == part.Replacement) continue;
+                part.Original = current;
                 part.Render.sprite = part.Replacement;
             }
         }
@@ -45,6 +48,7 @@ public partial class CustomNoteTypes
     private static ConditionalWeakTable<NotesReader, NoteSkinAssets> SkinReaders = new();
     private static readonly HashSet<NoteSkinAssets> SkinStores = new();
     private static readonly Dictionary<NoteBase, SkinLease> SkinOwners = new();
+    private static readonly List<NoteBase> RetiredSkinOwners = new();
     private static string pendingNoteSkin { get => RuntimeCharts.Current.pendingNoteSkin; set => RuntimeCharts.Current.pendingNoteSkin = value; }
     private static NoteSkinAssets SkinStore(NotesReader reader)
     {
@@ -146,7 +150,13 @@ public partial class CustomNoteTypes
             var parts = renderers.Where(r => r != null && r.sprite != null)
                 .Select(r => (Render: r, Replacement: info.Assets.Create(info.Path, r.sprite), Original: r.sprite))
                 .Where(p => p.Replacement != null).ToArray();
-            if (parts.Length != 0) SkinOwners[__instance] = new SkinLease { Note = info, Parts = parts, Monitor = __instance.MonitorId };
+            if (parts.Length != 0) SkinOwners[__instance] = new SkinLease
+            {
+                Note = info, Parts = parts, Monitor = __instance.MonitorId,
+                // Regular decorative taps move without reading their sprite.
+                // Restore on collection and pool reuse, or capture a later native swap.
+                KeepDuringUpdate = __instance.GetType() == typeof(TapNote) && IsFakeNote(note)
+            };
         }
     }
     [HarmonyPrefix, HarmonyPriority(Priority.First - 10), HarmonyPatch(typeof(GameCtrl), "UpdateNotes")]
@@ -156,19 +166,30 @@ public partial class CustomNoteTypes
 
         // Visual overlays restore first, then we restore the native picture for
         // the original update. Frame-end skin swap precedes COLOR/SIZE overlays.
-        foreach (var lease in SkinOwners.Values) if (lease.Monitor == __instance.MonitorIndex) lease.Restore();
+        foreach (var lease in SkinOwners.Values)
+            if (lease.Monitor == __instance.MonitorIndex && !lease.KeepDuringUpdate) lease.Restore();
     }
     [HarmonyPostfix, HarmonyPriority(Priority.Last + 10), HarmonyPatch(typeof(GameCtrl), "UpdateNotes")]
     public static void AfterSkinFrame(GameCtrl __instance)
     {
         if (!(CustomNoteTypes.FeaturesEnabled(__instance))) {  return; }
 
-        foreach (var pair in SkinOwners.Where(p => p.Value.Monitor == __instance.MonitorIndex).ToArray())
+        try
         {
-            var owner = pair.Key; var lease = pair.Value;
-            if (owner == null || !owner.gameObject.activeInHierarchy || owner.IsEnd()) { lease.Restore(); SkinOwners.Remove(owner); continue; }
-            if (owner is StarNote && Traverse.Create(owner).Field("MultiSlide").GetValue<bool>()) continue;
-            lease.Apply();
+            foreach (var pair in SkinOwners)
+            {
+                var owner = pair.Key; var lease = pair.Value;
+                if (lease.Monitor != __instance.MonitorIndex) continue;
+                if (owner == null || !owner.gameObject.activeInHierarchy || owner.IsEnd())
+                { lease.Restore(); RetiredSkinOwners.Add(owner); continue; }
+                if (owner is StarNote && Traverse.Create(owner).Field("MultiSlide").GetValue<bool>()) continue;
+                lease.Apply();
+            }
+        }
+        finally
+        {
+            foreach (var owner in RetiredSkinOwners) SkinOwners.Remove(owner);
+            RetiredSkinOwners.Clear();
         }
     }
     [HarmonyPrefix, HarmonyPatch(typeof(GameCtrl), "ForceNoteCollect")]

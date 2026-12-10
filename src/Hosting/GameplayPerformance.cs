@@ -39,7 +39,10 @@ public static partial class GameplayDiagnostics
     }
     private static string Context()
     {
-        return " chartMs=" + F(NotesManager.GetCurrentMsec()) + " autoPlay=" + GameManager.IsAutoPlay() +
+        var chart = NotesManager.GetCurrentMsec();
+        var music = MAI2.Util.Singleton<SoundCtrl>.Instance.GetPlayTiming((int)SoundManager.PlayerID.Music);
+        return " chartMs=" + F(chart) + (music >= 0 ? " musicPlayerMs=" + music + " chartMinusMusicPlayerMs=" + F(chart - music) : "") +
+            " autoPlay=" + GameManager.IsAutoPlay() +
             " music=" + string.Join(",", GameManager.SelectMusicID) + " difficulty=" + string.Join(",", GameManager.SelectDifficultyID);
     }
     private static void Effects()

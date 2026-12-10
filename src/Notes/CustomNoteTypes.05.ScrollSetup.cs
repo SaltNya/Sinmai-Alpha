@@ -33,6 +33,7 @@ public partial class CustomNoteTypes
             if (PendingSvSegments.Count == 0 && PendingHsSegments.Count == 0 && PendingRingSegments.Count == 0) return;
 
             SvCurves.Clear();
+            RuntimeCharts.Current.ActivationLeads = null;
             HsCurves.Clear();
             BuildSpeedCurves(__instance, PendingSvSegments, SvCurves, SvClearTimes);
             BuildSpeedCurves(__instance, PendingHsSegments, HsCurves, HsClearTimes);

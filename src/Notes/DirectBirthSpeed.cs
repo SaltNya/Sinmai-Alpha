@@ -176,8 +176,7 @@ public partial class CustomNoteTypes
     {
         if (!animation.HasBirthVisuals && payload.Hs == null) return note.time.msec;
         var duration = Traverse.Create(owner).Field("DefaultMsec").GetValue<float>();
-        var option = owner is SlideRoot slide
-            ? ((int)Singleton<GamePlayManager>.Instance.GetGameScore(slide.MonitorId).UserOption.SlideSpeed - 10) * .1f : -1f;
+        var option = owner is SlideRoot slide ? SlideAppearanceOption(slide, payload.Note.SuppressGuideStarFade) : -1f;
         return AnimationBirth(note, payload, duration, option);
     }
 

@@ -71,7 +71,8 @@ public class CustomSlideNoteData: NoteData
             return false;
         }
 
-        if (nativeTouch) { TouchGeometry = path; TouchMirror = mirrorMode; }
+        TouchMirror = mirrorMode;
+        if (nativeTouch) TouchGeometry = path;
         var arrowData = nativeTouch ? NativeTouchSlideGeometry.BuildArrows(path) : SlideDataBuilder.BuildArrowData(path);
         SlidePathLength = (float)path.GetPathLength();
         var hitAreaData = SlideDataBuilder.BuildHitAreas(path, outerD: nativeD || nativeTouch);

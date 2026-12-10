@@ -119,10 +119,10 @@ public partial class CustomNoteTypes
     {
         if (!(CustomNoteTypes.FeaturesEnabled(__instance))) {  return; }
 
-        if (IsFakeNoteOwner(__instance)) return;
+        if (__instance is not (MineSlideRoot or MineSlideFan) || IsFakeNoteOwner(__instance)) return;
+        ApplyTouchMineTrail(__instance);
         try
         {
-            if (__instance is not (MineSlideRoot or MineSlideFan)) return;
             // 已判定（提前划完 = Miss / 已自动 CP）→ 不动
             if (__instance.GetJudgeResult() != NoteJudge.ETiming.End) return;
             var t = Traverse.Create(__instance);

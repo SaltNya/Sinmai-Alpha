@@ -103,10 +103,9 @@ public sealed class ChartWatermark : MonoBehaviour
     private void LateUpdate()
     {
         if (label == null) return;
-        label.enabled = false;
         if (owner == null || main == null || !owner.gameObject.activeInHierarchy ||
             !main.gameObject.activeInHierarchy || main.alpha <= 0 || !CustomNoteTypes.FeaturesForMonitor(owner.MonitorIndex) ||
-            GuiSizes.SinglePlayer && owner.MonitorIndex != 0) return;
+            GuiSizes.SinglePlayer && owner.MonitorIndex != 0) { label.enabled = false; return; }
         var mainOnly = GuiSizes.SinglePlayer && SinglePlayer.HideSubMonitor;
         Rect placement;
         if (!mainOnly && adjustedSub != null && adjustedSub.isActiveAndEnabled)
@@ -120,14 +119,16 @@ public sealed class ChartWatermark : MonoBehaviour
         else
         {
             var frame = !mainOnly && sourceCanvas != null ? sourceCanvas.transform as RectTransform : main.transform as RectTransform;
-            if (frame == null) return;
+            if (frame == null) { label.enabled = false; return; }
             placement = Place(ScreenBounds(frame, sourceCamera), mainOnly);
         }
-        if (placement.width <= 0 || placement.height <= 0) return;
+        if (placement.width <= 0 || placement.height <= 0) { label.enabled = false; return; }
         var rect = label.rectTransform;
-        rect.anchoredPosition = new Vector2(placement.xMin, placement.yMax);
-        rect.sizeDelta = placement.size;
-        label.fontSize = 18 * placement.width / 360f;
+        var position = new Vector2(placement.xMin, placement.yMax);
+        if (rect.anchoredPosition != position) rect.anchoredPosition = position;
+        if (rect.sizeDelta != placement.size) rect.sizeDelta = placement.size;
+        var size = 18 * placement.width / 360f;
+        if (label.fontSize != size) label.fontSize = size;
         label.enabled = true;
     }
 

@@ -18,7 +18,9 @@ internal sealed class OwnerCallScope<T> where T : class
     internal T For(object owner) => current.Value is Lease lease && ReferenceEquals(lease.Owner, owner) ? lease.Value : null;
     internal object Enter(object owner, T value)
     {
-        var lease = new Lease { Owner = owner, Value = value, Previous = current.Value };
+        var previous = current.Value;
+        if (value == null && previous?.Value == null) return null;
+        var lease = new Lease { Owner = owner, Value = value, Previous = previous };
         current.Value = lease;
         return lease;
     }

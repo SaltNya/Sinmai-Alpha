@@ -38,7 +38,7 @@ public partial class CustomNoteTypes
     }
 
     // 地雷 Note 取池：当前 RegistNote 需要该字段时返回地雷池/绝赞池，否则返回原版池。
-    private static object GetMinePoolList(GameCtrl instance, string fieldName, System.Type elementType)
+    private static List<T> RoutedPool<T>(GameCtrl instance, List<T> native, string fieldName)
     {
         var route = PoolRoutes.For(instance);
         if (route != null && route.Fields.Contains(fieldName))
@@ -51,28 +51,10 @@ public partial class CustomNoteTypes
                 CustomNoteKind.MineTouchStar => MineTouchStarPools,
                 _ => null
             };
-            if (owners != null && owners.TryGetValue(instance, out var pools) && pools.TryGetValue(fieldName, out var pool)) return pool;
+            if (owners != null && owners.TryGetValue(instance, out var pools) && pools.TryGetValue(fieldName, out var pool)) return (List<T>)pool;
         }
-        return Traverse.Create(instance).Field(fieldName).GetValue();
+        return native;
     }
-
-    // 注意：transpiler 替换 ldfld 时栈上是 [instance, "字段名"]（ldstr 在 call 之前），
-    // 所以这些访问器必须接收 (GameCtrl, string) 两个参数，否则字段名字符串会被当作
-    // GameCtrl 弹出导致 InvalidCastException，RegistNote 抛异常、音符全部注册失败。
-    private static List<TapNote> GetTapObjectList(GameCtrl instance, string fieldName) => (List<TapNote>)GetMinePoolList(instance, fieldName, typeof(TapNote));
-    private static List<HoldNote> GetHoldObjectList(GameCtrl instance, string fieldName) => (List<HoldNote>)GetMinePoolList(instance, fieldName, typeof(HoldNote));
-    private static List<BreakHoldNote> GetBreakHoldObjectList(GameCtrl instance, string fieldName) => (List<BreakHoldNote>)GetMinePoolList(instance, fieldName, typeof(BreakHoldNote));
-    private static List<StarNote> GetStarObjectList(GameCtrl instance, string fieldName) => (List<StarNote>)GetMinePoolList(instance, fieldName, typeof(StarNote));
-    private static List<BreakStarNote> GetBreakStarObjectList(GameCtrl instance, string fieldName) => (List<BreakStarNote>)GetMinePoolList(instance, fieldName, typeof(BreakStarNote));
-    private static List<BreakNote> GetBreakObjectList(GameCtrl instance, string fieldName) => (List<BreakNote>)GetMinePoolList(instance, fieldName, typeof(BreakNote));
-    private static List<TouchNoteB> GetTouchBObjectList(GameCtrl instance, string fieldName) => (List<TouchNoteB>)GetMinePoolList(instance, fieldName, typeof(TouchNoteB));
-    private static List<TouchNoteC> GetTouchCTapObjectList(GameCtrl instance, string fieldName) => (List<TouchNoteC>)GetMinePoolList(instance, fieldName, typeof(TouchNoteC));
-    private static List<TouchHoldC> GetTouchBHoldObjectList(GameCtrl instance, string fieldName) => (List<TouchHoldC>)GetMinePoolList(instance, fieldName, typeof(TouchHoldC));
-    private static List<TouchHoldC> GetTouchCHoldObjectList(GameCtrl instance, string fieldName) => (List<TouchHoldC>)GetMinePoolList(instance, fieldName, typeof(TouchHoldC));
-    private static List<SlideRoot> GetSlideObjectList(GameCtrl instance, string fieldName) => (List<SlideRoot>)GetMinePoolList(instance, fieldName, typeof(SlideRoot));
-    private static List<SlideFan> GetFanSlideObjectList(GameCtrl instance, string fieldName) => (List<SlideFan>)GetMinePoolList(instance, fieldName, typeof(SlideFan));
-    private static List<SpriteRenderer> GetArrowObjectList(GameCtrl instance, string fieldName) => (List<SpriteRenderer>)GetMinePoolList(instance, fieldName, typeof(SpriteRenderer));
-    private static List<BreakSlide> GetBreakArrowObjectList(GameCtrl instance, string fieldName) => (List<BreakSlide>)GetMinePoolList(instance, fieldName, typeof(BreakSlide));
 
     // note 类型（重定向后的基础类型）-> 该类型注册时读取的池字段。
     private static HashSet<string> GetMineFieldsForNoteType(NotesTypeID.Def type)
@@ -118,42 +100,28 @@ public partial class CustomNoteTypes
     {
         foreach (var inst in instructions)
         {
-            var fieldName = GetLoadedMinePoolFieldName(inst);
-            if (fieldName != null && MinePoolGetters.TryGetValue(fieldName, out var getter))
+            if (inst.opcode == OpCodes.Ldfld && inst.operand is FieldInfo field &&
+                (field.Name == "_guideObjectList" || Array.IndexOf(MinePoolFieldNames, field.Name) >= 0))
             {
-                // ldfld 前栈上是 GameCtrl 实例；改为 ldstr 字段名 + call 访问器，栈形不变。
-                // 和 HoldOnMineTranspiler 同理：被替换的 ldfld 若带分支标签/异常块，必须转移到
-                // 第一条替换指令，否则 DMD 编译报 "Label #N is not marked"。
-                var ldstr = new CodeInstruction(OpCodes.Ldstr, fieldName);
-                ldstr.labels.AddRange(inst.labels);
-                ldstr.blocks.AddRange(inst.blocks);
-                yield return ldstr;
-                yield return new CodeInstruction(OpCodes.Call, getter);
+                // Keep the original field read. Stock pools do not need reflection.
+                var owner = new CodeInstruction(OpCodes.Dup);
+                owner.labels.AddRange(inst.labels); inst.labels.Clear();
+                owner.blocks.AddRange(inst.blocks); inst.blocks.Clear();
+                yield return owner;
+                yield return inst;
+                if (field.Name == "_guideObjectList")
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(CustomNoteTypes), nameof(EnsureRingGuide)));
+                else
+                {
+                    yield return new CodeInstruction(OpCodes.Ldstr, field.Name);
+                    var getter = AccessTools.DeclaredMethod(typeof(CustomNoteTypes), nameof(RoutedPool))
+                        .MakeGenericMethod(field.FieldType.GetGenericArguments());
+                    yield return new CodeInstruction(OpCodes.Call, getter);
+                }
                 continue;
             }
-
             yield return inst;
         }
-    }
-
-    /// <summary>
-    /// RegistNote 的箭头分配分支只识别 getEnum()==5（普通箭头）和 ==14（break 箭头）。
-    /// 当前自定义 slide 只注册 NMSSS(Slide=5) 和 BRSSS(BreakSlide=14)，正好匹配原版分支，
-    /// 无需扩展；若未来恢复 EXSSS(15)/BXSSS(16)/CNSSS(18) 注册，需重新引入族判断 transpiler。
-    /// </summary>
-
-    private static string GetLoadedMinePoolFieldName(CodeInstruction inst)
-    {
-        if (inst.opcode != OpCodes.Ldfld || inst.operand == null) return null;
-
-        if (inst.operand is FieldInfo fi)
-        {
-            return Array.IndexOf(MinePoolFieldNames, fi.Name) >= 0 ? fi.Name : null;
-        }
-
-        var nameProp = inst.operand.GetType().GetProperty("Name");
-        var name = nameProp?.GetValue(inst.operand) as string;
-        return name != null && Array.IndexOf(MinePoolFieldNames, name) >= 0 ? name : null;
     }
 
     private sealed class PoolRoute
@@ -168,10 +136,9 @@ public partial class CustomNoteTypes
 
     [HarmonyPrefix, HarmonyPriority(Priority.First + 50)]
     [HarmonyPatch(typeof(GameCtrl), "RegistNote")]
-    public static void RegistNotePrefix(GameCtrl __instance, object[] __args, out object __state)
+    public static void RegistNotePrefix(GameCtrl __instance, NoteData note, out object __state)
     {
         // Enter even for stock charts: a nested call must mask its caller's route.
-        var note = __args?.FirstOrDefault(a => a is NoteData) as NoteData;
         PoolRoute route = null;
         if (FeaturesEnabled(__instance) && note != null)
         {

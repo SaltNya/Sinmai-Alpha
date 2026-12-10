@@ -339,7 +339,7 @@ public static class SlideDataBuilder
         }
     }
 
-    public static List<HitAreaData> BuildHitAreas(ParametricSlidePath path, bool outerD = false)
+    private static List<Tuple<int, double>> SampleHitNodes(ParametricSlidePath path, bool outerD, bool abcOnly)
     {
         var nodeList = new List<Tuple<int, double>>();
         var totalLength = path.GetPathLength();
@@ -372,6 +372,7 @@ public static class SlideDataBuilder
                     break;
                 }
 
+                if (abcOnly) continue;
                 // E 环：半径 315，角度错开 A/B 位 22.5°（Majdata E 区）。
                 // 注意 phi 用 (j+1)：E 面板 idx 是 1-based，j=0 对应 E1（角度 π/2）。
                 var phiE = Math.PI * (3.0 / 4.0 - (j + 1) / 4.0);
@@ -421,7 +422,41 @@ public static class SlideDataBuilder
 
         nodeList.Add(new Tuple<int, double>(lastNode.Value, totalLength));
         nodeList[0] = new Tuple<int, double>(nodeList[0].Item1, 0.0);
-        
+        return nodeList;
+    }
+
+    // TouchSlideDrop reveals raw SlideCode mines at the preceding area's finish
+    // distance. Its key-to-key visual route samples the A, B and C sensors.
+    internal static float[] SlideCodeTrailEntries(ParametricSlidePath path)
+    {
+        double length = path.GetPathLength();
+        var entries = new List<float> { 0 };
+        if (length <= .0001) return entries.ToArray();
+        var nodes = SampleHitNodes(path, outerD: false, abcOnly: true);
+        int previousNode = nodes[0].Item1;
+        for (int i = 1; i < nodes.Count; i++)
+        {
+            var (from, start) = nodes[i - 1];
+            var (to, end) = nodes[i];
+            if (from == to) continue;
+            var key = (from << 5) | to;
+            var areas = HitAreasLookup.TryGetValue(key, out var found) ? found : FallbackHitAreas(from, to);
+            for (int j = 0; j < areas.Length - 1; j++)
+                entries.Add((float)((start + (end - start) * areas[j].ReleaseDistance) / length));
+            previousNode = from;
+        }
+        if (entries.Count > 1)
+        {
+            double endDistance = path.GetEndType(OptionMirrorID.Normal) == SlideType.Slide_Straight
+                ? (previousNode < 8 ? 130 : 159) : 175;
+            entries[entries.Count - 1] = (float)Math.Max(0, 1 - endDistance / length);
+        }
+        return entries.ToArray();
+    }
+
+    public static List<HitAreaData> BuildHitAreas(ParametricSlidePath path, bool outerD = false)
+    {
+        var nodeList = SampleHitNodes(path, outerD, abcOnly: false);
         var result = new List<HitAreaData>();
         result.Add(new HitAreaData(0.0, 0.0, [nodeList[0].Item1]));
         for (var i = 1; i < nodeList.Count; i++)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Complex = System.Numerics.Complex;
+using NumericsPoint = System.Numerics.Vector2;
 using UnityEngine;
 
 namespace SinmaiAlpha.Notes.Libs;
@@ -83,6 +84,28 @@ public static class NativeTouchSlideGeometry
             return value / value.Magnitude;
         }
         public override double GetSegmentLength() => lengths[lengths.Length - 1] * 100d;
+
+        internal float[] TrailEntries()
+        {
+            NumericsPoint Point(int i) => new(points[i].x, points[i].y);
+            var entries = new List<float>();
+            float length = lengths[lengths.Length - 1];
+            int start = NearestSensor(Point(0)), previous = -1, next = 1;
+            for (float d = MajdataSlidePath.BarSpacing; d <= length + .0001f; d += MajdataSlidePath.BarSpacing)
+            {
+                while (next < lengths.Length - 1 && lengths[next] < d) next++;
+                float span = lengths[next] - lengths[next - 1];
+                float t = span <= .0001f ? 0 : Mathf.Clamp01((d - lengths[next - 1]) / span);
+                int sensor = NearestSensor(NumericsPoint.Lerp(Point(next - 1), Point(next), t));
+                if (sensor == previous) continue;
+                if (previous < 0 && sensor != start) entries.Add(0);
+                entries.Add(previous < 0 ? 0 : Mathf.Min(1, d / length));
+                previous = sensor;
+            }
+            if (previous < 0) { entries.Add(0); previous = start; }
+            if (previous != NearestSensor(Point(points.Length - 1))) entries.Add(1);
+            return entries.ToArray();
+        }
     }
     public static ParametricSlidePath Build(string expression)
     {
@@ -115,4 +138,35 @@ public static class NativeTouchSlideGeometry
         }
         return result;
     }
+
+    // Majdata's stepped trail changes at the entry to each visual sensor.
+    // These positions are sampled on the unmirrored path and are independent of input.
+    private static readonly NumericsPoint[] TrailSensors = BuildTrailSensors();
+
+    private static NumericsPoint[] BuildTrailSensors()
+    {
+        var centers = new List<NumericsPoint>(33);
+        foreach (char area in "ABCDE")
+            for (int index = 1; index <= (area == 'C' ? 1 : 8); index++)
+            {
+                var p = MajdataSlidePath.AreaPosition(area, index, false);
+                centers.Add(new NumericsPoint(p.x, p.y));
+            }
+        return centers.ToArray();
+    }
+
+    private static int NearestSensor(NumericsPoint point)
+    {
+        int nearest = 0;
+        float best = float.PositiveInfinity;
+        for (int i = 0; i < TrailSensors.Length; i++)
+        {
+            float d = NumericsPoint.DistanceSquared(point, TrailSensors[i]);
+            if (d < best) { best = d; nearest = i; }
+        }
+        return nearest;
+    }
+
+    internal static float[] TrailAreaEntries(ParametricSlidePath path)
+        => path.Segments[0] is Polyline line ? line.TrailEntries() : new[] { 0f };
 }

@@ -24,6 +24,7 @@ public partial class CustomNoteTypes
         public int? RoundedGuideAngle;
         public string Stream;
         public MajdataRegularPath SlideGeometry;
+        public float[] SlideCodeTrail;
         public SkinNote SlideSkin;
         public MuConvert.mai.NoteRamp Hs;
         public float ClockOffset;
@@ -34,28 +35,16 @@ public partial class CustomNoteTypes
         public readonly Dictionary<string, DirectNoteAnimation> Animation = new();
         public float ClockOffset;
     }
-    private sealed class VisualPart { public SpriteRenderer Native, HoldBody; public SkinNote Skin; public bool Guide, Mine, Hint, AlphaOnly; }
+    private struct VisualPart { public SpriteRenderer Native, HoldBody; public SkinNote Skin; public bool Guide, Mine, Hint, AlphaOnly; }
     private sealed class VisualLease
     {
         public int Monitor;
         public VisualPayload Payload;
         public DirectNoteAnimation Animation;
         public double Birth;
+        public bool HasHint;
         public readonly VisualValue Live = new(), Guide = new();
         public readonly List<VisualPart> Parts = new();
-    }
-    private sealed class VisualOverlay
-    {
-        public SpriteRenderer Native, Render;
-        public bool Applied, Enabled;
-        public readonly MaterialPropertyBlock Properties = new();
-        public void Restore()
-        {
-            if (!Applied) return;
-            if (Native != null) Native.enabled = Enabled;
-            if (Render != null) Render.gameObject.SetActive(false);
-            Applied = false;
-        }
     }
     private static readonly ConditionalWeakTable<NoteData, VisualPayload> VisualNotes = new();
     private static readonly ConditionalWeakTable<NotesReader, VisualTimeline> VisualTimelines = new();
@@ -92,7 +81,7 @@ public partial class CustomNoteTypes
             try
             {
                 var payload = new VisualPayload { Note = VisualNote.Decode(pendingVisualMarker), Stream = stream ?? "" };
-                VisualNotes.Add(note, payload);
+                BindVisualNote(note, payload);
                 if (payload.Note.ReferenceMotion && payload.Note.Family == "slide" && !string.IsNullOrEmpty(payload.Note.ReferenceSlide))
                 {
                     try { payload.SlideGeometry = new MajdataRegularPath(payload.Note.ReferenceSlide, alpha053: true, geometryOnly: true); }
@@ -252,20 +241,29 @@ public partial class CustomNoteTypes
                 {
                     var radial = VisualHintLine(hint);
                     if (radial != null && seen.Add(radial))
+                    {
+                        lease.HasHint = true;
                         lease.Parts.Add(new VisualPart { Native = radial, Hint = true, AlphaOnly = true });
+                    }
                     var line = VisualEachLine(hint);
                     if (line != null && seen.Add(line))
+                    {
+                        lease.HasHint = true;
                         lease.Parts.Add(new VisualPart { Native = line, Hint = true });
+                    }
                 }
             }
             VisualOwners[__instance] = lease;
         }
     }
 
+    private static MaterialPropertyBlock VisualPropertyScratch;
     private static void ApplyVisualPart(VisualPart part, VisualValue live, VisualValue baseline, float? lineAlpha = null)
     {
         var native = part.Native;
-        if (native == null || !native.enabled || !native.gameObject.activeInHierarchy || native.sprite == null) return;
+        if (native == null || !native.enabled || !native.gameObject.activeInHierarchy) return;
+        var nativeSprite = native.sprite;
+        if (nativeSprite == null) return;
         var progress = IsTouchProgressMaterial(native);
         var color = part.AlphaOnly ? null : progress ? live.Color : live.Color ?? baseline.Color;
         var alpha = lineAlpha ?? (progress ? live.Alpha : live.Alpha ?? baseline.Alpha);
@@ -274,43 +272,60 @@ public partial class CustomNoteTypes
         if (!color.HasValue && !alpha.HasValue && !x.HasValue && angle == 0 && part.Skin == null) return;
         if (!VisualOverlays.TryGetValue(native, out var overlay) || overlay.Render == null)
         {
-            var obj = new GameObject("AquaMai Note Visual"); obj.layer = native.gameObject.layer;
+            // Unity 2018 breaks equal sort keys by renderer registration order.
+            // Reserve the slot even on the first transparent frame so overlapping
+            // slide arrows keep their original ordering when they reappear.
+            var obj = new GameObject("AquaMai Note Visual");
+            obj.layer = native.gameObject.layer;
             obj.transform.SetParent(native.transform, false);
             overlay = new VisualOverlay { Native = native, Render = obj.AddComponent<SpriteRenderer>() };
-            VisualOverlays[native] = overlay; VisualOverlayRenderers.Add(overlay.Render);
+            VisualOverlays[native] = overlay;
+            VisualOverlayRenderers.Add(overlay.Render);
         }
+        if (overlay.Applied) return;
         var render = overlay.Render;
-        var source = part.Mine && color.HasValue ? GetMineColorSprite(native.sprite) : native.sprite;
+        var nativeMaterial = native.sharedMaterial;
+        // Keep the renderer registered in the same order on this Unity version.
+        // Our tint shader outputs transparent black at zero opacity with ZWrite
+        // Off. A repeated transparent frame can reuse its material and sprite.
+        bool zero = alpha == 0 && !progress && !part.Hint && !part.AlphaOnly &&
+            part.Skin == null && !part.Mine && !native.HasPropertyBlock();
+        if (zero && overlay.TransparentSprite == nativeSprite && overlay.TransparentMaterial == nativeMaterial)
+        {
+            overlay.SyncGeometry(native, part.HoldBody, x ?? 1, y ?? 1, angle);
+            overlay.ShowOverlay();
+            return;
+        }
+        overlay.TransparentSprite = null;
+        overlay.TransparentMaterial = null;
+        var source = part.Mine && color.HasValue ? GetMineColorSprite(nativeSprite) : nativeSprite;
         if (part.Skin != null) source = part.Skin.Assets.Create(part.Skin.Path,source) ?? source;
         render.sprite = source;
-        render.sharedMaterial = native.sharedMaterial;
-        native.GetPropertyBlock(overlay.Properties); render.SetPropertyBlock(overlay.Properties);
+        render.sharedMaterial = nativeMaterial;
+        if (native.HasPropertyBlock())
+        {
+            var props = VisualPropertyScratch ??= new MaterialPropertyBlock();
+            native.GetPropertyBlock(props);
+            render.SetPropertyBlock(props);
+        }
+        else if (render.HasPropertyBlock()) render.SetPropertyBlock(null);
         if (progress) ApplyTouchProgressLiveVisual(render, live);
-        var gpuTint = !part.Hint && !part.AlphaOnly && !progress && (color.HasValue || alpha.HasValue) &&
-            ApplyNoteTintMaterial(render, source, native.color, color, alpha, native.sharedMaterial, tintWeight: live.TintWeight);
+        var gpuTint = part.Hint
+            ? color.HasValue && TryTintEachGuide(render, source, native, color.Value, alpha)
+            : !part.AlphaOnly && !progress && (color.HasValue || alpha.HasValue) &&
+                ApplyNoteTintMaterial(render, source, native.color, color, alpha, nativeMaterial, tintWeight: live.TintWeight);
+        if (zero && gpuTint && render.sharedMaterial == NoteTintMaterial)
+        {
+            overlay.TransparentSprite = nativeSprite;
+            overlay.TransparentMaterial = nativeMaterial;
+        }
         if (!progress && !gpuTint && color.HasValue)
-            render.sprite = GetVisualTintSprite(source, color.Value, native.color);
-        var tinted = color.HasValue && render.sprite != native.sprite;
-        render.drawMode = native.drawMode; render.size = native.size;
-        render.tileMode = native.tileMode; render.adaptiveModeThreshold = native.adaptiveModeThreshold;
-        render.flipX = native.flipX; render.flipY = native.flipY;
-        render.sortingLayerID = native.sortingLayerID; render.sortingOrder = native.sortingOrder;
-        render.maskInteraction = native.maskInteraction;
+            render.sprite = part.Hint ? GetLimitedGuideTint(source, color.Value, native.color) : GetVisualTintSprite(source, color.Value, native.color);
+        var tinted = color.HasValue && render.sprite != nativeSprite;
+        overlay.SyncGeometry(native, part.HoldBody, x ?? 1, y ?? 1, angle);
         var c = native.color;
         render.color = progress || gpuTint ? c : tinted ? new Color(1, 1, 1, c.a * (alpha ?? 1)) : new Color(c.r, c.g, c.b, c.a * (alpha ?? 1));
-        var rotation = Quaternion.Euler(0, 0, angle);
-        render.transform.localRotation = rotation;
-        render.transform.localPosition = Vector3.zero;
-        if (angle != 0 && part.HoldBody != null)
-        {
-            // Sinmai draws the stretched body around its centre, in 100 units per Majdata unit.
-            var head = Vector3.up * (Math.Max(0, part.HoldBody.size.y - 140) * .5f);
-            var pivot = native.transform.InverseTransformPoint(part.HoldBody.transform.TransformPoint(head));
-            render.transform.localPosition = pivot - rotation * pivot;
-        }
-        render.transform.localScale = new Vector3(x ?? 1, y ?? 1, 1);
-        overlay.Enabled = native.enabled; overlay.Applied = true;
-        native.enabled = false; render.gameObject.SetActive(true);
+        overlay.ShowOverlay();
         // Only the additional renderer's geometry scales. Native parents, arrow
         // positions, sibling input queues and the physical slide sensors stay native.
     }
@@ -320,23 +335,25 @@ public partial class CustomNoteTypes
     {
         if (!(CustomNoteTypes.FeaturesEnabled(__instance))) {  return; }
 
-        RestoreReserveVisuals(__instance.MonitorIndex);
-        foreach (var pair in VisualOwners)
-            if (pair.Value.Monitor == __instance.MonitorIndex) RestoreVisualLease(pair.Key);
+        PlayerVisualFrames[__instance.MonitorIndex].Begin();
     }
     [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyPatch(typeof(GameCtrl), "UpdateNotes")]
     public static void AfterVisualFrame(GameCtrl __instance)
     {
         if (!(CustomNoteTypes.FeaturesEnabled(__instance))) {  return; }
 
-        var reader = NotesManager.Instance(__instance.MonitorIndex).getReader();
-        VisualTimelines.TryGetValue(reader, out var timeline);
-        ApplyReserveVisuals(__instance.MonitorIndex, reader, timeline);
-        // Preserve snapshot semantics while reusing storage across frames. In
-        // particular, removing ended notes must not invalidate the enumeration.
-        foreach (var pair in VisualOwners) VisualFrameOwners.Add(pair);
+        var frame = PlayerVisualFrames[__instance.MonitorIndex];
+        var outer = paintingFrame;
+        paintingFrame = frame;
         try
         {
+            var reader = NotesManager.Instance(__instance.MonitorIndex).getReader();
+            VisualTimelines.TryGetValue(reader, out var timeline);
+            float songTime = NotesManager.GetCurrentMsec();
+            ApplyReserveVisuals(__instance.MonitorIndex, reader, timeline);
+            // Preserve snapshot semantics while reusing storage across frames. In
+            // particular, removing ended notes must not invalidate the enumeration.
+            foreach (var pair in VisualOwners) VisualFrameOwners.Add(pair);
             foreach (var pair in VisualFrameOwners)
             {
                 var lease = pair.Value;
@@ -348,14 +365,14 @@ public partial class CustomNoteTypes
                 var live = ResetVisualValue(lease.Live); var guide = ResetVisualValue(lease.Guide);
                 if (timeline != null && timeline.Streams.TryGetValue(payload.Stream, out var changes))
                 {
-                    VisualState.Resolve(changes, NotesManager.GetCurrentMsec(), payload.Note, null, live);
-                    if (payload.Note.Family == "slide") VisualState.Resolve(changes, NotesManager.GetCurrentMsec(), payload.Note, "slidestar", guide);
+                    VisualState.Resolve(changes, songTime, payload.Note, null, live);
+                    if (payload.Note.Family == "slide") VisualState.Resolve(changes, songTime, payload.Note, "slidestar", guide);
                 }
                 float? lineAlpha = null;
                 if (lease.Animation != null)
                 {
-                    double now = NotesManager.GetCurrentMsec() - payload.ClockOffset;
-                    lineAlpha = lease.Animation.TapLineAlpha(payload.Note.ExactHeadMsec ?? now, now, lease.Birth);
+                    double now = songTime - payload.ClockOffset;
+                    if (lease.HasHint) lineAlpha = lease.Animation.TapLineAlpha(payload.Note.ExactHeadMsec ?? now, now, lease.Birth);
                     lease.Animation.Apply(payload.Note,payload.Note.Family,now,lease.Birth,live);
                     if (payload.Note.Family == "slide") lease.Animation.Apply(payload.Note,"slidestar",now,lease.Birth,guide);
                 }
@@ -366,7 +383,12 @@ public partial class CustomNoteTypes
                 }
             }
         }
-        finally { VisualFrameOwners.Clear(); }
+        finally
+        {
+            VisualFrameOwners.Clear();
+            frame.End();
+            paintingFrame = outer;
+        }
     }
 
     private static VisualValue ResetVisualValue(VisualValue value)
@@ -378,6 +400,7 @@ public partial class CustomNoteTypes
     [HarmonyPrefix, HarmonyPatch(typeof(GameCtrl), "ForceNoteCollect")]
     public static void CollectVisualNotes(GameCtrl __instance)
     {
+        PlayerVisualFrames[__instance.MonitorIndex].Clear();
         RestoreReserveVisuals(__instance.MonitorIndex);
         foreach (var owner in ReserveVisuals.Where(p => p.Value.Monitor == __instance.MonitorIndex).Select(p => p.Key).ToArray()) ReserveVisuals.Remove(owner);
         foreach (var pair in VisualOwners.Where(p => p.Value.Monitor == __instance.MonitorIndex).ToArray())

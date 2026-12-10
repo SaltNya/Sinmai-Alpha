@@ -84,47 +84,64 @@ public partial class CustomNoteTypes
         var sensor = NoiseZoneSpec.NativeSensor(nativeArea);
         if (sensor < 0 || monitor < 0 || monitor > 1) return false;
         var manager = NotesManager.Instance(monitor);
-        return manager != null && manager.IsPlaying() && manager.getReader() != null && NoiseInputDisplayReady(monitor, manager.getReader()) && NoiseCharts.TryGetValue(manager.getReader(), out var chart) &&
+        var reader = manager?.getReader();
+        return reader != null && NoiseCharts.TryGetValue(reader, out var chart) && chart.Events.Count != 0 &&
+            FeaturesForMonitor(monitor) && manager.IsPlaying() && NoiseInputDisplayReady(monitor, reader) &&
             chart.Timeline.IsBlocked(sensor, NotesManager.GetCurrentMsec() / 1000d);
     }
-    [HarmonyPatch]
-    public static class NoiseInputPatch
-    {
-        public static IEnumerable<MethodBase> TargetMethods() => typeof(InputManager).GetMethods(BindingFlags.Public | BindingFlags.Static)
+    private static IEnumerable<MethodBase> NoiseInputs(System.Type argument)
+        => typeof(InputManager).GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Where(m => m.ReturnType == typeof(bool) &&
                 (m.Name.StartsWith("InGameTouchPanelArea", StringComparison.Ordinal) || m.Name.StartsWith("GetTouchPanelArea", StringComparison.Ordinal) ||
                  m.Name == "InGameButtonDown" || m.Name == "InGameButtonPush" || m.Name == "GetButtonDown" || m.Name == "GetButtonPush" || m.Name == "GetButtonLongPush") &&
                 m.GetParameters().Length >= 1 && m.GetParameters()[0].ParameterType == typeof(int) &&
-                (m.GetParameters().Length >= 2 && (m.GetParameters()[1].ParameterType == typeof(InputManager.TouchPanelArea) || m.GetParameters()[1].ParameterType == typeof(InputManager.ButtonSetting) || m.GetParameters()[1].ParameterType == typeof(InputManager.TouchPanelArea[])) ||
-                 m.GetParameters().Length == 1 && m.Name.Contains("_C_")));
-        [HarmonyPostfix]
-        public static void Postfix(MethodBase __originalMethod, object[] __args, ref bool __result)
-        {
-        if (!(CustomNoteTypes.FeaturesForMonitor((int)__args[0]))) {  return; }
+                (argument == null ? m.GetParameters().Length == 1 && m.Name.Contains("_C_") :
+                 m.GetParameters().Length >= 2 && m.GetParameters()[1].ParameterType == argument));
 
-            if (!__result) return;
-            if (__args.Length == 2 && __args[1] is InputManager.TouchPanelArea[] areas)
-            {
-                var monitor = (int)__args[0];
-                if (!areas.Any(a => IsNoiseAreaBlocked(monitor, (int)a))) return;
-                // A union can still contain an unblocked hit. Each single-area
-                // getter retains native history and its own noise mask.
-                __result = areas.Any(a => !IsNoiseAreaBlocked(monitor, (int)a) && InputManager.GetTouchPanelAreaDown(monitor, a));
-                return;
-            }
-            int area;
-            if (__args.Length == 1) area = (int)InputManager.TouchPanelArea.C1;
-            else if (__args[1] is InputManager.TouchPanelArea touch) area = (int)touch;
-            else
-            {
-                var key = (int)(InputManager.ButtonSetting)__args[1];
-                if (key < 0 || key > 7) return; // Select/system buttons remain native.
-                var name = __originalMethod.Name;
-                area = key + (name.Contains("_B_") ? (int)InputManager.TouchPanelArea.B1 :
-                    name.Contains("_D_") ? (int)InputManager.TouchPanelArea.D1 :
-                    name.Contains("_E_") ? (int)InputManager.TouchPanelArea.E1 : (int)InputManager.TouchPanelArea.A1);
-            }
-            if (IsNoiseAreaBlocked((int)__args[0], area)) __result = false;
+    // Typed Harmony arguments avoid allocating an object array and boxing the
+    // monitor and sensor for every input poll, including idle official charts.
+    [HarmonyPatch]
+    public static class NoiseAreaInput
+    {
+        static IEnumerable<MethodBase> TargetMethods() => NoiseInputs(typeof(InputManager.TouchPanelArea));
+        static void Postfix(int __0, InputManager.TouchPanelArea __1, ref bool __result)
+        { if (__result && IsNoiseAreaBlocked(__0, (int)__1)) __result = false; }
+    }
+    [HarmonyPatch]
+    public static class NoiseCenterInput
+    {
+        static IEnumerable<MethodBase> TargetMethods() => NoiseInputs(null);
+        static void Postfix(int __0, ref bool __result)
+        { if (__result && IsNoiseAreaBlocked(__0, (int)InputManager.TouchPanelArea.C1)) __result = false; }
+    }
+    [HarmonyPatch]
+    public static class NoiseButtonInput
+    {
+        static IEnumerable<MethodBase> TargetMethods() => NoiseInputs(typeof(InputManager.ButtonSetting));
+        static void Postfix(MethodBase __originalMethod, int __0, InputManager.ButtonSetting __1, ref bool __result)
+        {
+            if (!__result || (uint)__1 >= 8 || !FeaturesForMonitor(__0)) return;
+            var name = __originalMethod.Name;
+            var first = name.Contains("_B_") ? InputManager.TouchPanelArea.B1 : name.Contains("_D_") ? InputManager.TouchPanelArea.D1 :
+                name.Contains("_E_") ? InputManager.TouchPanelArea.E1 : InputManager.TouchPanelArea.A1;
+            if (IsNoiseAreaBlocked(__0, (int)first + (int)__1)) __result = false;
+        }
+    }
+    [HarmonyPatch]
+    public static class NoiseGroupInput
+    {
+        static IEnumerable<MethodBase> TargetMethods() => NoiseInputs(typeof(InputManager.TouchPanelArea[]));
+        static void Postfix(int __0, InputManager.TouchPanelArea[] __1, ref bool __result)
+        {
+            if (!__result || !FeaturesForMonitor(__0)) return;
+            foreach (var area in __1)
+                if (IsNoiseAreaBlocked(__0, (int)area))
+                {
+                    // Individual polls apply the same mask and retain native input history.
+                    foreach (var other in __1) if (InputManager.GetTouchPanelAreaDown(__0, other)) return;
+                    __result = false;
+                    return;
+                }
         }
     }
 }

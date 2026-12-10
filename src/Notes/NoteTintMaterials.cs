@@ -11,6 +11,7 @@ namespace SinmaiAlpha.Notes;
 public partial class CustomNoteTypes
 {
     private static Material NoteTintMaterial, NoteTintGaugeMaterial;
+    private static bool triedNoteTint;
     private static readonly Dictionary<SpriteRenderer, Material> BorrowedTintDefaults = new();
     private static readonly Dictionary<SpriteRenderer, MaterialPropertyBlock> NoteTintBlocks = new();
     private static bool HasNoteTintMaterials() => NoteTintMaterial != null || NoteTintGaugeMaterial != null;
@@ -26,7 +27,7 @@ public partial class CustomNoteTypes
             if (reader == null || TintWarmedReaders.Contains((__instance, reader))) return;
             try
             {
-                if (!WarmHintTints(__instance, reader)) { __result = false; return; }
+                if (GetNoteTintMaterial() == null && !WarmHintTints(__instance, reader)) { __result = false; return; }
             }
             catch (System.Exception e)
             {
@@ -47,28 +48,36 @@ public partial class CustomNoteTypes
             TintWarmedReaders.Add((__instance, reader));
         }
     }
+    private static Material GetNoteTintMaterial()
+    {
+        if (!triedNoteTint)
+        {
+            triedNoteTint = true;
+            if (!LoadTouchProgressShader()) return null;
+            var shader = TouchProgressBundle.LoadAsset<Shader>("assets/aquamai/referencenotetint.shader");
+            if (shader != null && shader.isSupported)
+                NoteTintMaterial = new Material(shader) { name = "AquaMai Note Tint" };
+        }
+        return NoteTintMaterial;
+    }
+
     private static bool ApplyNoteTintMaterial(SpriteRenderer render, Sprite source, Color vertex,
         int? rgb, float? alpha, Material native = null, bool grayscale = false, float tintWeight = 1)
     {
-        if (render == null || source == null || !LoadTouchProgressShader()) return false;
-        var masked = native != null && native.shader != null && native.shader.name == "Custom/AroundFillShade";
-        if (masked && !MineTextures.ContainsKey("touchhold_progress_mask")) return false;
+        if (render == null || source == null) return false;
+        var masked = IsAroundFill(native);
         Material material;
         if (masked)
         {
+            if (!LoadTouchProgressShader() || !MineTextures.ContainsKey("touchhold_progress_mask")) return false;
             if (NoteTintGaugeMaterial == null)
                 NoteTintGaugeMaterial = new Material(TouchProgressShader) { name = "AquaMai Note Tint Gauge" };
             material = NoteTintGaugeMaterial;
         }
         else
         {
-            if (NoteTintMaterial == null)
-            {
-                var shader = TouchProgressBundle.LoadAsset<Shader>("assets/aquamai/referencenotetint.shader");
-                if (shader == null || !shader.isSupported) return false;
-                NoteTintMaterial = new Material(shader) { name = "AquaMai Note Tint" };
-            }
-            material = NoteTintMaterial;
+            material = GetNoteTintMaterial();
+            if (material == null) return false;
         }
         render.sprite = source; render.sharedMaterial = material; render.color = vertex;
         if (!NoteTintBlocks.TryGetValue(render, out var properties))
@@ -113,6 +122,7 @@ public partial class CustomNoteTypes
         if (NoteTintMaterial != null) Object.Destroy(NoteTintMaterial);
         if (NoteTintGaugeMaterial != null) Object.Destroy(NoteTintGaugeMaterial);
         NoteTintMaterial = null; NoteTintGaugeMaterial = null;
+        triedNoteTint = false;
         // A Break TouchHold can still own the bundle after its COLORV is reset.
         // Resetting the cache must not tear down that note's original progress.
         if (TouchProgressOwners.Count == 0) ResetTouchProgress();

@@ -79,6 +79,7 @@ public partial class CustomNoteTypes
 {
     public static void ReserveMineAwareAnswer(GameSingleCueCtrl native, int index, NoteData note)
     {
+        if (!FeaturesForMonitor(index)) { native.ReserveAnswerSe(index); return; }
         if (IsFakeNote(note)) return;
         if (GetNoteKind(note) is CustomNoteKind.Mine or CustomNoteKind.MineTouchBreak or CustomNoteKind.MineTouchStar)
             MineAudio.Cues.ReserveAnswerSe(index);

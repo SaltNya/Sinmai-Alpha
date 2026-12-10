@@ -51,8 +51,12 @@ public partial class CustomNoteTypes
         { pair.Value.Dispose(); NoisePresentationOwners.Remove(pair.Key); }
     }
     private static bool NoiseInputDisplayReady(int monitor, NotesReader reader)
-        => NoisePresentationOwners.Any(p => p.Key != null && p.Key.MonitorIndex == monitor &&
-            p.Value.Reader == reader && p.Value.InputReady && p.Value.Parent != null && p.Value.Parent.gameObject.activeInHierarchy);
+    {
+        foreach (var p in NoisePresentationOwners)
+            if (p.Key != null && p.Key.MonitorIndex == monitor && p.Value.Reader == reader &&
+                p.Value.InputReady && p.Value.Parent != null && p.Value.Parent.gameObject.activeInHierarchy) return true;
+        return false;
+    }
 
     internal sealed class NoiseRenderState : IDisposable
     {

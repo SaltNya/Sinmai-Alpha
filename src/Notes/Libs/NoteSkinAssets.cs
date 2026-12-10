@@ -4,6 +4,7 @@ using System.IO;
 using SinmaiAlpha.ChartVisuals;
 using MelonLoader;
 using UnityEngine;
+using UnityEngine.Sprites;
 using Object = UnityEngine.Object;
 
 namespace SinmaiAlpha.Notes.Libs;
@@ -58,7 +59,7 @@ public sealed class NoteSkinAssets
         if (sprites.TryGetValue(key, out var cached)) return cached;
         var texture = Load(safe);
         if (texture == null) { sprites[key] = null; return null; }
-        var width = model != null && model.rect.width > 0 ? model.rect.width / model.pixelsPerUnit : 0;
+        float width = model == null ? 0 : SkinCanvasPixels(model) / model.pixelsPerUnit;
         var ppu = width > .0001f ? texture.width / width : 100f;
         var border = Vector4.zero;
         if (model != null && model.rect.width > 0 && model.rect.height > 0)
@@ -72,6 +73,27 @@ public sealed class NoteSkinAssets
         sprite.name = safe;
         sprites[key] = sprite;
         return sprite;
+    }
+    private static float SkinCanvasPixels(Sprite model)
+    {
+        var rect = model.rect;
+        var padding = model.border == Vector4.zero ? DataUtility.GetPadding(model) : Vector4.zero;
+        float width = rect.width - padding.x - padding.z;
+        var name = model.name;
+        if (rect.width != 180 || rect.height != 180 ||
+            !(name.EndsWith("_00", StringComparison.Ordinal) || name.EndsWith("_01", StringComparison.Ordinal))) return width;
+
+        // Sinmai packs both stock skins onto 180px canvases. Majdata's DX/SD
+        // PNGs keep different margins for Tap, star, double star and EX.
+        return name.Substring(0, name.Length - 3) switch
+        {
+            "Tap" or "Tap_Each" or "Break" or "Star_Double" or "Star_Each_Double" or "BreakStar_Double" => 122,
+            "Tap_Ex" or "Break_Ex" => 128,
+            "Star" or "Star_Each" or "BreakStar" or "Star_Ex" or "BreakStar_Ex" => 126,
+            "Star_Ex_Double" or "BreakStar_Ex_Double" => 130,
+            "Star_Pink" or "Star_Pink_Double" => 180,
+            _ => width
+        };
     }
     public void Clear()
     {

@@ -54,6 +54,7 @@ public partial class CustomNoteTypes
     [HarmonyPatch(typeof(NotesReader), "loadMa2")]
     public static void LoadMa2BounceResetPrefix()
     {
+        RuntimeCharts.Current.ActivationLeads = null;
         PendingBounceSegments.Clear();
         BounceSegmentsByType.Clear();
         BounceDurationByNoteIndex.Clear();
@@ -115,6 +116,7 @@ public partial class CustomNoteTypes
         try
         {
             if (PendingBounceSegments.Count == 0) return;
+            RuntimeCharts.Current.ActivationLeads = null;
 
             BounceSegmentsByType.Clear();
 

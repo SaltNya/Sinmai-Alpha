@@ -13,6 +13,8 @@ public partial class CustomNoteTypes
         public ChartRuntimeState() { }
         public bool Enabled;
         public bool Classified;
+        public (NoteData Note, float Lead, float Divisor, float Scaled)[] ActivationLeads;
+        public readonly HashSet<int> JudgedEachGroups = new();
         // Available only while finalizing a direct Simai chart. MA2 supplies CN records instead.
         public List<(int From, int To)> DirectSlideConnections;
         public readonly HashSet<int> PreciseVisualNotes = new();

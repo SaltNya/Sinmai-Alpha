@@ -125,6 +125,7 @@ public partial class CustomNoteTypes
     [HarmonyPatch(typeof(NotesReader), "loadMa2")]
     public static void LoadMa2SvResetPrefix()
     {
+        RuntimeCharts.Current.ActivationLeads = null;
         ResetRingCommands();
         PendingSvSegments.Clear();
         PendingHsSegments.Clear();

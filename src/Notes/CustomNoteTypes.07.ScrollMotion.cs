@@ -90,6 +90,17 @@ public partial class CustomNoteTypes
         return float.IsNaN(visible) || float.IsInfinity(visible) ? lead : Math.Max(lead, note.time.msec - visible);
     }
 
+    private static float PreparedActivationLead(float lead, float divisor, NoteData note)
+    {
+        var table = RuntimeCharts.Current.ActivationLeads;
+        if (note != null && table != null && (uint)note.indexNote < (uint)table.Length)
+        {
+            ref var entry = ref table[note.indexNote];
+            if (ReferenceEquals(entry.Note, note) && entry.Lead == lead && entry.Divisor == divisor) return entry.Scaled;
+        }
+        return SvScaleActivationLead(lead, divisor, note);
+    }
+
     /// <summary>把 UpdateCtrl 里 apperMsecTap/apperMsecTouch 的读取替换为
     /// SvScaleActivationLead(apperMsec, 当前NoteData)——激活提前量随 SV 缩放。</summary>
     [HarmonyPatch]
@@ -100,9 +111,9 @@ public partial class CustomNoteTypes
             return [AccessTools.Method(typeof(GameCtrl), "UpdateCtrl")];
         }
 
-        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
-            var helper = AccessTools.Method(typeof(CustomNoteTypes), nameof(SvScaleActivationLead));
+            var helper = AccessTools.Method(typeof(CustomNoteTypes), nameof(PreparedActivationLead));
             var list = instructions.ToList();
 
             // 找循环里保存当前 NoteData 的局部变量（UpdateCtrl 主循环 V_11，类型 Manager.NoteData）。
@@ -150,12 +161,21 @@ public partial class CustomNoteTypes
                 yield break;
             }
 
+            // The native loop visits every future note each frame. Pick the monitor's
+            // path once, so an official chart only reads its original lead field.
+            var enabled = generator.DeclareLocal(typeof(bool));
+            yield return new CodeInstruction(OpCodes.Ldarg_0);
+            yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(CustomNoteTypes), nameof(FeaturesEnabled)));
+            yield return new CodeInstruction(OpCodes.Stloc, enabled);
             foreach (var inst in list)
             {
                 if (inst.opcode == OpCodes.Ldfld && inst.operand is FieldInfo leadFi
                     && (leadFi.Name == "apperMsecTap" || leadFi.Name == "apperMsecTouch"))
                 {
                     yield return inst;                                        // ldfld apperMsec*
+                    var done = generator.DefineLabel();
+                    yield return new CodeInstruction(OpCodes.Ldloc, enabled);
+                    yield return new CodeInstruction(OpCodes.Brfalse, done);
                     // leadDiv：apperMsecTap = 2×DefaultMsec、apperMsecTouch = 1.25×DefaultMsec
                     // （反推 d = lead/leadDiv 给 SvScaleActivationLead 算 window = d/mHs）。
                     float leadDiv = leadFi.Name == "apperMsecTap" ? 2f : 1.25f;
@@ -170,6 +190,7 @@ public partial class CustomNoteTypes
                     }
 
                     yield return new CodeInstruction(OpCodes.Call, helper);   // call SvScaleActivationLead(float,float,NoteData)
+                    yield return new CodeInstruction(OpCodes.Nop).WithLabels(done);
                     continue;
                 }
 

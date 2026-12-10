@@ -301,7 +301,7 @@ public sealed class MajdataSlidePath
                EvaluatePath(Mathf.Max(0f, progress - sample));
     }
 
-    private static Vector3 AreaPosition(char area, int index, bool dZone)
+    internal static Vector3 AreaPosition(char area, int index, bool dZone)
     {
         if (area == 'C')
             return Vector3.zero;

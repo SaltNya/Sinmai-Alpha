@@ -70,20 +70,28 @@ public partial class CustomNoteTypes
         // callbacks may also be invoked outside GameCtrl's main update.
         private static readonly HashSet<string> Names = new()
         {
-            "Initialize", "Execute", "GetNoteYPosition", "MoveStarLane", "NoteCheck",
+            "Execute", "GetNoteYPosition", "MoveStarLane", "NoteCheck",
             "Judge", "JudgeToolate", "SetAutoPlayJudge", "EndNote", "SetPlayResult", "SetForcePlayResult"
         };
         public static IEnumerable<MethodBase> TargetMethods() => FakeOwnerMethods().Where(m => Names.Contains(m.Name));
         [HarmonyPrefix, HarmonyPriority(Priority.First + 100)]
-        public static void Prefix(Component __instance, MethodBase __originalMethod, object[] __args, out object __state)
+        public static void Prefix(Component __instance, out object __state)
         {
-            ChartRuntimeState state;
-            if (__originalMethod.Name == "Initialize" && __args.FirstOrDefault() is NoteData note)
-                state = RuntimeCharts.BindOwner(__instance, note);
-            else if (!RuntimeCharts.TryOwner(__instance, out state))
+            if (!RuntimeCharts.TryOwner(__instance, out var state))
                 state = RuntimeMonitor(__instance is NoteBase ring ? ring.MonitorId : ((SlideRoot)__instance).MonitorId);
             __state = RuntimeCharts.Enter(state);
         }
+        [HarmonyFinalizer, HarmonyPriority(Priority.Last - 100)]
+        public static void Finalizer(object __state) => RuntimeCharts.Exit(__state);
+    }
+
+    [HarmonyPatch]
+    public static class ChartOwnerInitializeContextPatch
+    {
+        public static IEnumerable<MethodBase> TargetMethods() => FakeInitializePatch.TargetMethods();
+        [HarmonyPrefix, HarmonyPriority(Priority.First + 100)]
+        public static void Prefix(Component __instance, NoteData __0, out object __state)
+            => __state = RuntimeCharts.Enter(RuntimeCharts.BindOwner(__instance, __0));
         [HarmonyFinalizer, HarmonyPriority(Priority.Last - 100)]
         public static void Finalizer(object __state) => RuntimeCharts.Exit(__state);
     }

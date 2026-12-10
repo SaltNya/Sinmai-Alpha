@@ -20,6 +20,9 @@ internal sealed class RuntimeChartStore<T> where T : class, new()
         internal T Previous;
         internal int Generation;
     }
+    // All top-level callbacks restore the same empty selection. Only a switch
+    // between two different nested charts needs its own saved selection.
+    private SelectionLease fromEmpty = new();
     internal bool HasSelection => selected.Value != null;
     internal T Current => selected.Value ?? fallback;
     internal T Reader(object reader, bool fresh = false)
@@ -37,6 +40,7 @@ internal sealed class RuntimeChartStore<T> where T : class, new()
     internal T BindOwner(object owner, object note)
     {
         var state = Note(note);
+        if (owners.TryGetValue(owner, out var existing) && ReferenceEquals(existing, state)) return state;
         owners.Remove(owner); owners.Add(owner, state);
         return state;
     }
@@ -44,7 +48,8 @@ internal sealed class RuntimeChartStore<T> where T : class, new()
     internal object Enter(T state)
     {
         if (ReferenceEquals(Current, state)) return null;
-        var previous = new SelectionLease { Previous = selected.Value, Generation = generation };
+        var active = selected.Value;
+        var previous = active == null ? fromEmpty : new SelectionLease { Previous = active, Generation = generation };
         selected.Value = state;
         return previous;
     }
@@ -56,6 +61,7 @@ internal sealed class RuntimeChartStore<T> where T : class, new()
     {
         readers = new(); notes = new(); owners = new();
         generation++;
+        fromEmpty = new SelectionLease { Generation = generation };
         fallback = new(); selected.Value = null;
     }
 }

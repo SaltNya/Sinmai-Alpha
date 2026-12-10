@@ -15,8 +15,7 @@ namespace SinmaiAlpha.Notes;
 
 public partial class CustomNoteTypes
 {
-    // Guide arcs retain their native material. Prepare only colors that can
-    // reach an each arc, in loading frames, before the gameplay clock starts.
+    // Software fallback for a missing tint shader or an unsupported guide sprite.
     private sealed class HintTintWarmup
     {
         public NoteData First;
@@ -37,7 +36,17 @@ public partial class CustomNoteTypes
     private static void ResetHintTintWarmup()
     {
         HintTintWarmups.Clear(); TintWarmedReaders.Clear();
-        hintTintBuilt = 0; hintTintBytes = 0;
+    }
+
+    private static Sprite GetLimitedGuideTint(Sprite source, int rgb, Color vertex)
+    {
+        var key = new VisualTintKey(source, rgb, new Color(vertex.r, vertex.g, vertex.b, 1));
+        if (VisualTintSprites.TryGetValue(key, out var cached)) return cached;
+        var bytes = (long)Mathf.RoundToInt(source.rect.width) * Mathf.RoundToInt(source.rect.height) * 4;
+        if (hintTintBuilt >= HintTintKeyLimit || bytes > HintTintByteLimit - hintTintBytes) return source;
+        var sprite = GetVisualTintSprite(source, rgb, vertex);
+        if (sprite != source) { hintTintBuilt++; hintTintBytes += bytes; }
+        return sprite;
     }
 
     private static bool WarmHintTints(GameCtrl controller, NotesReader reader)
@@ -78,14 +87,12 @@ public partial class CustomNoteTypes
             var key = state.Keys[state.NextKey++];
             if (key.Sprite == null || VisualTintSprites.ContainsKey(key) || VisualTintFailures.Contains(key.Sprite)) continue;
             var bytes = (long)Mathf.RoundToInt(key.Sprite.rect.width) * Mathf.RoundToInt(key.Sprite.rect.height) * 4;
-            // Shared by both monitors. This bounds prewarming, not later lazy gameplay requests.
+            // The same budget applies to uncached colors requested during play.
             if (hintTintBuilt >= HintTintKeyLimit || bytes > HintTintByteLimit - hintTintBytes)
             { state.Skipped++; continue; }
             var v = key.Vertex;
             var vertex = new Color32((byte)v, (byte)(v >> 8), (byte)(v >> 16), 255);
-            GetVisualTintSprite(key.Sprite, key.Rgb, vertex);
-            if (VisualTintSprites.ContainsKey(key))
-            { hintTintBuilt++; hintTintBytes += bytes; state.Built++; }
+            if (GetLimitedGuideTint(key.Sprite, key.Rgb, vertex) != key.Sprite) state.Built++;
             break; // At most one new texture per call, including failed attempts.
         }
         return state.NextKey >= state.Keys.Count && FinishHintTintWarmup(state);

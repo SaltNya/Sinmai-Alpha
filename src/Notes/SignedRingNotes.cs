@@ -47,18 +47,83 @@ public partial class CustomNoteTypes
         var to = Math.Max(now, appear);
         var origin = GetNoteScroll(index, from);
         if (Math.Abs(GetNoteScroll(index, to) - origin - (to - from)) > .01f) return true;
-        foreach (var point in table)
-            if (point.Msec > from && point.Msec < to && Math.Abs(point.Scroll - origin - (point.Msec - from)) > .01f) return true;
+        // Only knots strictly inside the approach can hide a freeze or reversal
+        // that cancelled between the two sampled endpoints.
+        int lo = 0, hi = table.Count;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (table[mid].Msec <= from) lo = mid + 1; else hi = mid;
+        }
+        for (int i = lo; i < table.Count; i++)
+        {
+            var point = table[i];
+            if (point.Msec >= to) break;
+            if (Math.Abs(point.Scroll - origin - (point.Msec - from)) > .01f) return true;
+        }
         return false;
     }
     private static bool TryRingPresentation(NoteBase owner, bool tail, out ScrollVisualTiming.Presentation presentation)
     {
         presentation = default;
         if (owner == null || owner.IsEnd() || owner is TouchNoteB || owner is TouchHoldC) return false;
+        var now = NotesManager.GetCurrentMsec();
+        // Native tap position and the Alpha presentation postfix sample the
+        // same head separately. A decorative tap's lease ends on pool reuse.
+        if (!tail && owner is TapNote && FakeOwners.TryGetValue(owner, out var fake))
+        {
+            if (!fake.RingClassified)
+            {
+                fake.NativeRingOnly = UsesIdentityRingScroll(owner);
+                fake.RingClassified = true;
+            }
+            if (fake.NativeRingOnly) return false;
+            if (fake.LastRingMsec != now)
+            {
+                fake.LastRingActive = EvaluateRingPresentation(owner, false, now, out fake.LastRingHead);
+                fake.LastRingMsec = now;
+            }
+            presentation = fake.LastRingHead;
+            return fake.LastRingActive;
+        }
+        return EvaluateRingPresentation(owner, tail, now, out presentation);
+    }
+
+    // Recognize an identity integral over the entire lifetime of this note,
+    // including a rewind. Curves, reversal, custom radii and one-shot spawning
+    // still go through the original signed-motion calculation.
+    private static bool UsesIdentityRingScroll(NoteBase owner)
+    {
+        var state = RuntimeCharts.Current;
+        int index = owner.GetNoteIndex();
+        if (!state.HsMultByNoteIndex.TryGetValue(index, out var hs) ||
+            !state.SvTypeByNoteIndex.TryGetValue(index, out var type) ||
+            !state.SvScrollPosByNoteIndex.ContainsKey(index)) return true;
+        if (Math.Abs(hs - 1) > .00001f || SpeedCurve(index) != null) return false;
+        var settings = RingSettings(index, (float)FAppearMsec.GetValue(owner), type);
+        if (settings.Once || Math.Abs(settings.Spawn - SpawnDefaultRadius) > .00001f ||
+            Math.Abs(settings.Destroy - SpawnJudgeLine) > .00001f) return false;
+        if (!state.NoteScrollTableByNoteIndex.TryGetValue(index, out var table)) return true;
+        if (!state.PreciseVisualNotes.Contains(index)) return false;
+        if (!state.IgnoreSvByNoteIndex.Contains(index))
+        {
+            if (!state.SvCumCurves.TryGetValue(type ?? "", out var curve) && !IsStreamType(type))
+                state.SvCumCurves.TryGetValue("", out curve);
+            if (curve != null)
+                foreach (var point in curve)
+                    if (point.Mult != 1 || point.Cum != point.Msec) return false;
+        }
+        foreach (var point in table)
+            if (point.Scroll != point.Msec) return false;
+        return true;
+    }
+
+    private static bool EvaluateRingPresentation(NoteBase owner, bool tail, float now, out ScrollVisualTiming.Presentation presentation)
+    {
+        presentation = default;
         var index = owner.GetNoteIndex();
         if (!SvScrollPosByNoteIndex.TryGetValue(index, out var target) || !SvTypeByNoteIndex.TryGetValue(index, out var type)) return false;
         var appear = (float)FAppearMsec.GetValue(owner);
-        var now = NotesManager.GetCurrentMsec();
         if (now < appear && BounceDurationByNoteIndex.TryGetValue(index, out var bounce) && bounce > 0) return false;
         var duration = (float)FDefaultMsec.GetValue(owner);
         var settings = RingSettings(index, appear, type);
@@ -79,19 +144,43 @@ public partial class CustomNoteTypes
         return start + (end - start) * ((radius - SpawnDefaultRadius) / SpawnRadiusSpan);
     }
 
+    private struct TapPlayerOptionSample
+    {
+        internal bool Valid;
+        internal int Frame;
+        internal float Adjust, Size;
+    }
+    private static readonly TapPlayerOptionSample[] FakeTapPlayerOptions = new TapPlayerOptionSample[2];
+
     // Native tap bodies grow during NoteCheck, which fake notes bypass to avoid scoring.
     // Reproduce that visual only when the native approach owns the note's position.
     private static void DrawNativeFakeTapScale(NoteBase owner)
     {
         if (!(owner is TapNote || owner is StarNote || owner is BreakNote) ||
-            !IsFakeNoteOwner(owner) || owner.IsEnd()) return;
-        var body = (GameObject)RingNoteObject.GetValue(owner);
-        var duration = (float)FDefaultMsec.GetValue(owner);
-        if (body == null || duration <= 0) return;
-        var remaining = (float)FAppearMsec.GetValue(owner) - NotesManager.GetCurrentMsec() - (float)FMaiBugAdjust.Invoke(owner, null);
-        var fade = Mathf.Clamp01(2f - remaining / duration);
-        var size = fade * Singleton<GamePlayManager>.Instance.GetGameScore(owner.MonitorId).UserOption.NoteSize.GetValue();
-        body.transform.localScale = new Vector3(size, size, 0);
+            !FakeOwners.TryGetValue(owner, out var fake) || owner.IsEnd()) return;
+        if (fake.TapBody == null)
+        {
+            var body = (GameObject)RingNoteObject.GetValue(owner);
+            if (body == null) return;
+            fake.TapBody = body.transform;
+            fake.TapDuration = (float)FDefaultMsec.GetValue(owner);
+            fake.TapAppear = (float)FAppearMsec.GetValue(owner);
+        }
+        if (fake.TapDuration <= 0) return;
+        // These are player options shared by every decorative tap on this
+        // monitor. Sample again next frame, including on a paused practice seek.
+        ref var sample = ref FakeTapPlayerOptions[owner.MonitorId];
+        int frame = Time.frameCount;
+        if (!sample.Valid || sample.Frame != frame)
+        {
+            sample.Adjust = (float)FMaiBugAdjust.Invoke(owner, null);
+            sample.Size = Singleton<GamePlayManager>.Instance.GetGameScore(owner.MonitorId).UserOption.NoteSize.GetValue();
+            sample.Frame = frame;
+            sample.Valid = true;
+        }
+        var remaining = fake.TapAppear - NotesManager.GetCurrentMsec() - sample.Adjust;
+        var size = Mathf.Clamp01(2f - remaining / fake.TapDuration) * sample.Size;
+        fake.TapBody.localScale = new Vector3(size, size, 0);
     }
     private static float RingFirstVisibleTime(NoteData note, float duration)
     {

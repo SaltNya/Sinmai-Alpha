@@ -17,7 +17,6 @@ namespace SinmaiAlpha.Notes;
 
 public partial class CustomNoteTypes
 {
-    private const string TouchProgressShaderName = "Hidden/AquaMai/TouchHoldProgress";
     private sealed class TouchProgressLease
     {
         public TouchHoldC Owner;
@@ -83,8 +82,8 @@ public partial class CustomNoteTypes
         render.sharedMaterial = lease.Material;
         fields.Field("GaugeMaterial").SetValue(lease.Material);
     }
-    private static bool IsTouchProgressMaterial(SpriteRenderer render) => render.sharedMaterial != null &&
-        render.sharedMaterial.shader != null && render.sharedMaterial.shader.name == TouchProgressShaderName;
+    private static bool IsTouchProgressMaterial(SpriteRenderer render) => TouchProgressShader != null &&
+        render.sharedMaterial != null && render.sharedMaterial.shader == TouchProgressShader;
     private static void ApplyTouchProgressLiveVisual(SpriteRenderer render, VisualValue live)
     {
         var properties = new MaterialPropertyBlock(); render.GetPropertyBlock(properties);

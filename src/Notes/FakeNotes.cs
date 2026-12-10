@@ -20,11 +20,23 @@ public partial class CustomNoteTypes
         public NoteData Note;
         public float EndMsec;
         public int Monitor;
+        public float LastRingMsec = float.NaN;
+        public bool LastRingActive, RingClassified, NativeRingOnly;
+        public ScrollVisualTiming.Presentation LastRingHead;
+        public Transform TapBody;
+        public float TapDuration, TapAppear;
+
     }
     private static readonly ConditionalWeakTable<NoteData, FakeMarker> FakeNotes = new();
     private static readonly Dictionary<Component, FakeLease> FakeOwners = new();
+    private static readonly List<KeyValuePair<Component, FakeLease>> EndingFakes = new();
     private static readonly ConditionalWeakTable<Transform, Transform> FakeLaunchers = new();
     private static readonly HashSet<Transform> FakeLauncherTransforms = new();
+    private static readonly FieldInfo FakeSlideTail = AccessTools.Field(typeof(SlideRoot), "TailMsec");
+    private static readonly FieldInfo FakeSlideEnded = AccessTools.Field(typeof(SlideRoot), "EndFlag");
+    private static readonly FieldInfo FakeNoteEnded = AccessTools.Field(typeof(NoteBase), "EndFlag");
+    private static readonly FieldInfo FakeNoteStatus = AccessTools.Field(typeof(NoteBase), "NoteStat");
+    private static readonly FieldInfo FakeNeedsGuide = AccessTools.Field(typeof(NoteBase), "NeedGuide");
     private static bool pendingFakeMarker { get => RuntimeCharts.Current.pendingFakeMarker; set => RuntimeCharts.Current.pendingFakeMarker = value; }
     private static bool removedFakeMarker { get => RuntimeCharts.Current.removedFakeMarker; set => RuntimeCharts.Current.removedFakeMarker = value; }
 
@@ -83,9 +95,9 @@ public partial class CustomNoteTypes
             FakeOwners.Remove(__instance);
             var note = (NoteData)__args[0];
             if (!IsFakeNote(note)) return;
-            var fields = Traverse.Create(__instance);
+            var tail = __instance is NoteBase ? FTailMsec : FakeSlideTail;
             var monitor = __instance is NoteBase tap ? tap.MonitorId : ((SlideRoot)__instance).MonitorId;
-            FakeOwners[__instance] = new FakeLease { Note = note, EndMsec = fields.Field("TailMsec").GetValue<float>(), Monitor = monitor };
+            FakeOwners[__instance] = new FakeLease { Note = note, EndMsec = (float)tail.GetValue(__instance), Monitor = monitor };
             // Share native visuals, never native sibling input queues. D-zone
             // binding has already placed its launcher at the physical D angle.
             if (!(__instance is NoteBase)) return;
@@ -205,17 +217,17 @@ public partial class CustomNoteTypes
 
     private static void RetireFake(Component owner, FakeLease lease)
     {
-        var fields = Traverse.Create(owner);
-        fields.Field("EndFlag").SetValue(true);
         if (owner is SlideRoot slide)
         {
+            FakeSlideEnded.SetValue(slide, true);
             slide.ResetArrowObject();
         }
-        else if (owner is NoteBase)
+        else
         {
-            fields.Field("NoteStat").SetValue(NoteBase.NoteStatus.End);
-            if (fields.Field("NeedGuide").GetValue<bool>())
-                fields.Field("GuideObj").GetValue<NoteGuide>()?.ReturnToBase();
+            FakeNoteEnded.SetValue(owner, true);
+            FakeNoteStatus.SetValue(owner, NoteBase.NoteStatus.End);
+            if ((bool)FakeNeedsGuide.GetValue(owner))
+                ((NoteGuide)RingGuide.GetValue(owner))?.ReturnToBase();
         }
         // Lifecycle completion never calls EndNote/SetResult or grade/effect/audio.
         lease.Note.isJudged = true;
@@ -231,15 +243,33 @@ public partial class CustomNoteTypes
         {
         if (!(CustomNoteTypes.FeaturesEnabled(__instance))) {  return; }
 
+            AdvanceChartPools(__instance);
+            if (FakeOwners.Count == 0) return;
             var now = NotesManager.GetCurrentMsec();
-            foreach (var pair in FakeOwners.ToArray())
+            int monitor = __instance.MonitorIndex;
+            try
             {
-                if (pair.Key == null) { FakeOwners.Remove(pair.Key); continue; }
-                if (pair.Value.Monitor != __instance.MonitorIndex) continue;
-                if (pair.Key.gameObject.activeSelf && now > pair.Value.EndMsec + 150f)
-                    RetireFake(pair.Key, pair.Value);
-                if (!pair.Key.gameObject.activeSelf) FakeOwners.Remove(pair.Key);
+                foreach (var pair in FakeOwners)
+                {
+                    if (pair.Value.Monitor != monitor) continue;
+                    if (pair.Key == null || now > pair.Value.EndMsec + 150f || !pair.Key.gameObject.activeSelf)
+                        EndingFakes.Add(pair);
+                }
+                // Returning a guide to its pool can run other callbacks. Do not
+                // mutate a live enumeration or retire a lease that was reassigned.
+                foreach (var pair in EndingFakes)
+                {
+                    if (!FakeOwners.TryGetValue(pair.Key, out var current) || current != pair.Value) continue;
+                    if (pair.Key != null && pair.Key.gameObject.activeSelf)
+                    {
+                        if (now <= pair.Value.EndMsec + 150f) continue;
+                        RetireFake(pair.Key, pair.Value);
+                    }
+                    if (FakeOwners.TryGetValue(pair.Key, out current) && current == pair.Value)
+                        FakeOwners.Remove(pair.Key);
+                }
             }
+            finally { EndingFakes.Clear(); }
         }
     }
 

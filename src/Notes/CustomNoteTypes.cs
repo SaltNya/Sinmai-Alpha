@@ -114,24 +114,6 @@ public partial class CustomNoteTypes
         "_arrowObjectList", "_breakArrowObjectList",
     ];
 
-    // 池字段名 -> 对应类型的访问器（transpiler 用）。
-    private static readonly Dictionary<string, MethodInfo> MinePoolGetters = new(StringComparer.Ordinal)
-    {
-        ["_tapObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetTapObjectList)),
-        ["_holdObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetHoldObjectList)),
-        ["_breakHoldObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetBreakHoldObjectList)),
-        ["_starObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetStarObjectList)),
-        ["_breakStarObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetBreakStarObjectList)),
-        ["_breakObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetBreakObjectList)),
-        ["_touchBObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetTouchBObjectList)),
-        ["_touchCTapObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetTouchCTapObjectList)),
-        ["_touchBHoldObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetTouchBHoldObjectList)),
-        ["_touchCHoldObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetTouchCHoldObjectList)),
-        ["_slideObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetSlideObjectList)),
-        ["_fanSlideObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetFanSlideObjectList)),
-        ["_arrowObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetArrowObjectList)),
-        ["_breakArrowObjectList"] = AccessTools.Method(typeof(CustomNoteTypes), nameof(GetBreakArrowObjectList)),
-    };
     private static readonly HashSet<string> AllNoteTypeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     // Mine note textures loaded from Sinmai-Alpha/CustomNoteTypes.

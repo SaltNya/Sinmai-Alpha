@@ -345,6 +345,8 @@ public sealed class ChartShakeCamera : MonoBehaviour
         public NotesReader Reader;
         public IDictionary<string, PresentationCommands.Track> AllTracks;
         public ChartScreenEffects ScreenEffects;
+        public bool ContinuousPass;
+        public PresentationCommands.Track TvNoise;
         public CustomNoteTypes.NoiseRenderState Noise;
         public RectTransform Playfield;
         public readonly Vector3[] Corners = new Vector3[4];
@@ -352,6 +354,7 @@ public sealed class ChartShakeCamera : MonoBehaviour
     private readonly Dictionary<GameMonitor, Frame> frames = new();
     private Material colorMaterial;
     private bool colorMaterialUnavailable;
+    private bool idleDisable;
     internal void Bind(GameMonitor owner, RectTransform bounds, PresentationCommands.Track track)
         => Bind(owner, bounds, track, null, null);
     internal void Bind(GameMonitor owner, RectTransform bounds, PresentationCommands.Track track,
@@ -366,16 +369,39 @@ public sealed class ChartShakeCamera : MonoBehaviour
             frame.ScreenEffects?.Dispose();
             frame.ScreenEffects = ChartScreenEffects.HasTracks(tracks) ? new ChartScreenEffects(tracks) : null;
             frame.AllTracks = tracks; frame.Reader = reader;
+            // More complex filters can depend on history or motion isolation even
+            // while their current value is zero. TV noise is stateless between pulses.
+            frame.TvNoise = null;
+            if (tracks != null) tracks.TryGetValue("tvnoise", out frame.TvNoise);
+            frame.ContinuousPass = tracks != null && tracks.Count > (frame.TvNoise == null ? 0 : 1);
         }
         if (frame.Tint != tint) frame.TintSource = null;
         frame.Bounds = bounds; frame.Track = track; frame.Flash = flash; frame.Tint = tint;
+        // The short overloads may be used without a subsequent noise binding.
+        if (tracks == null) RefreshPass();
     }
-    internal void Unbind(GameMonitor owner) { if (frames.TryGetValue(owner, out var frame)) { frame.Noise?.CaptureField(null); frame.ScreenEffects?.Dispose(); } frames.Remove(owner); }
+    internal void Unbind(GameMonitor owner) { if (frames.TryGetValue(owner, out var frame)) { frame.Noise?.CaptureField(null); frame.ScreenEffects?.Dispose(); } frames.Remove(owner); RefreshPass(); }
     internal void BindNoise(GameMonitor owner, CustomNoteTypes.NoiseRenderState noise, RectTransform playfield)
-    { if (frames.TryGetValue(owner, out var frame)) { frame.Noise = noise; frame.Playfield = playfield; } }
+    { if (frames.TryGetValue(owner, out var frame)) { frame.Noise = noise; frame.Playfield = playfield; RefreshPass(); } }
+    private void RefreshPass()
+    {
+        var now = NotesManager.GetCurrentMsec();
+        bool needed = false;
+        foreach (var frame in frames.Values)
+        {
+            if (frame.ContinuousPass || frame.Track != null || frame.Flash != null || frame.Tint != null ||
+                (frame.TvNoise?.Evaluate(now) ?? 0) > .001f ||
+                frame.Noise != null && frame.Noise.Ready && frame.Noise.Display.HasActive)
+            { needed = true; break; }
+        }
+        if (enabled == needed) return;
+        idleDisable = !needed;
+        try { enabled = needed; }
+        finally { idleDisable = false; }
+    }
     internal void ResetReader(NotesReader reader) { foreach (var owner in frames.Where(pair => pair.Value.Reader == reader).Select(pair => pair.Key).ToArray()) Unbind(owner); }
     internal void Clear() { foreach (var frame in frames.Values) { frame.Noise?.CaptureField(null); frame.ScreenEffects?.Dispose(); } frames.Clear(); ReleaseColorMaterial(); }
-    private void OnDisable() => Clear();
+    private void OnDisable() { if (!idleDisable) Clear(); }
     private void OnDestroy() => Clear();
     private void ReleaseColorMaterial()
     {
